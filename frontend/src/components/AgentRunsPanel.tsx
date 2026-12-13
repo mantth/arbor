@@ -43,11 +43,38 @@ function logEntryKey(entry: RunLogChunk): string {
   return `${entry.timestamp}|${entry.kind || ''}|${entry.stream}|${entry.text}|${toolID}|${status}`;
 }
 
+function isNewerRunLogEntry(candidate: RunLogChunk, existing: RunLogChunk): boolean {
+  const candTs = Date.parse(candidate.timestamp);
+  const existTs = Date.parse(existing.timestamp);
+  if (!Number.isNaN(candTs) && !Number.isNaN(existTs) && candTs !== existTs) {
+    return candTs > existTs;
+  }
+  return (candidate.text?.length || 0) >= (existing.text?.length || 0);
+}
+
 function mergeRunLogEntries(base: RunLogChunk[], live: RunLogChunk[]): RunLogChunk[] {
   if (live.length === 0) return base;
   const seen = new Set(base.map(logEntryKey));
+  const seqIndex = new Map<number, number>();
   const merged = [...base];
+  merged.forEach((entry, idx) => {
+    if (typeof entry.seq === 'number' && entry.seq > 0) {
+      seqIndex.set(entry.seq, idx);
+    }
+  });
   for (const entry of live) {
+    if (typeof entry.seq === 'number' && entry.seq > 0) {
+      const existingIdx = seqIndex.get(entry.seq);
+      if (existingIdx !== undefined) {
+        if (isNewerRunLogEntry(entry, merged[existingIdx])) {
+          merged[existingIdx] = entry;
+        }
+        continue;
+      }
+      seqIndex.set(entry.seq, merged.length);
+      merged.push(entry);
+      continue;
+    }
     const key = logEntryKey(entry);
     if (seen.has(key)) continue;
     seen.add(key);

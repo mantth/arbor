@@ -129,55 +129,138 @@ func TestCompactRunLogEntries(t *testing.T) {
 	}
 }
 
-func TestFinalizeAndReadRunLogFile(t *testing.T) {
+func TestRunLogBufferAndDirectGzipPersistence(t *testing.T) {
 	dir := t.TempDir()
-	jsonlPath := filepath.Join(dir, "run_compact.jsonl")
+	gzTarget := filepath.Join(dir, "run_compact.jsonl.gz")
 	ts := time.Date(2026, 12, 13, 10, 0, 0, 0, time.UTC)
 
-	f, err := os.OpenFile(jsonlPath, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600)
-	if err != nil {
-		t.Fatalf("open jsonl: %v", err)
-	}
+	buf := newRunLogBuffer()
 	chunks := []domain.RunLogChunk{
 		{RunID: "run_compact", AgentID: "agt_1", AgentName: "dev", Stream: "stdout", Kind: domain.RunLogKindThought, Text: "step ", Meta: map[string]any{"delta": true}, Timestamp: ts},
 		{RunID: "run_compact", AgentID: "agt_1", AgentName: "dev", Stream: "stdout", Kind: domain.RunLogKindThought, Text: "one", Meta: map[string]any{"delta": true}, Timestamp: ts},
 		{RunID: "run_compact", AgentID: "agt_1", AgentName: "dev", Stream: "stdout", Kind: domain.RunLogKindMessage, Text: "hello ", Meta: map[string]any{"delta": true}, Timestamp: ts},
 		{RunID: "run_compact", AgentID: "agt_1", AgentName: "dev", Stream: "stdout", Kind: domain.RunLogKindMessage, Text: "world", Meta: map[string]any{"delta": true}, Timestamp: ts},
+		{RunID: "run_compact", AgentID: "agt_1", AgentName: "dev", Stream: "stdout", Kind: domain.RunLogKindTool, Text: "read", Meta: map[string]any{"tool_call_id": "t1", "status": "in_progress"}, Timestamp: ts},
+		{RunID: "run_compact", AgentID: "agt_1", AgentName: "dev", Stream: "stdout", Kind: domain.RunLogKindTool, Text: "", Meta: map[string]any{"tool_call_id": "t1", "status": "completed"}, Timestamp: ts},
 	}
 	for _, c := range chunks {
-		raw, err := marshalStoredRunLogEntry(c)
-		if err != nil {
-			t.Fatalf("marshal: %v", err)
-		}
-		if strings.Contains(string(raw), "run_compact") || strings.Contains(string(raw), "agt_1") {
-			t.Fatalf("expected redundant per-run fields to be omitted on disk: %s", string(raw))
-		}
-		_, _ = f.Write(append(raw, '\n'))
+		buf.Append(c)
 	}
-	_ = f.Close()
 
-	gzPath, err := finalizeRunLogFile(jsonlPath)
+	snap := buf.Snapshot()
+	if len(snap) != 3 {
+		t.Fatalf("expected 3 compacted entries in memory, got %d: %+v", len(snap), snap)
+	}
+	if snap[0].Text != "step one" || snap[1].Text != "hello world" || snap[2].Meta["status"] != "completed" {
+		t.Fatalf("unexpected in-memory compacted snapshot: %+v", snap)
+	}
+
+	// Ensure snapshot Meta is isolated from internal buffer state.
+	snap[2].Meta["status"] = "mutated"
+	if buf.Snapshot()[2].Meta["status"] != "completed" {
+		t.Fatal("expected Snapshot to clone Meta maps")
+	}
+
+	// Verify redundant per-run fields are omitted on disk.
+	raw, err := marshalStoredRunLogEntry(snap[0])
 	if err != nil {
-		t.Fatalf("finalizeRunLogFile: %v", err)
+		t.Fatalf("marshal: %v", err)
 	}
-	if gzPath != jsonlPath+".gz" {
-		t.Fatalf("expected gz path %q, got %q", jsonlPath+".gz", gzPath)
+	if strings.Contains(string(raw), "run_compact") || strings.Contains(string(raw), "agt_1") {
+		t.Fatalf("expected redundant per-run fields to be omitted on disk: %s", string(raw))
 	}
-	if _, err := os.Stat(jsonlPath); !os.IsNotExist(err) {
-		t.Fatalf("expected raw jsonl to be removed after gzip, got err=%v", err)
+
+	gzPath, err := writeCompactedRunLogFile(gzTarget, buf.Snapshot())
+	if err != nil {
+		t.Fatalf("writeCompactedRunLogFile: %v", err)
+	}
+	if gzPath != gzTarget {
+		t.Fatalf("expected gz path %q, got %q", gzTarget, gzPath)
+	}
+	if _, err := os.Stat(strings.TrimSuffix(gzTarget, ".gz")); !os.IsNotExist(err) {
+		t.Fatalf("expected no uncompressed .jsonl file to be created, got err=%v", err)
 	}
 
 	rawText, entries, err := readRunLogFile(gzPath)
 	if err != nil {
 		t.Fatalf("readRunLogFile: %v", err)
 	}
-	if len(entries) != 2 {
-		t.Fatalf("expected 2 compacted entries, got %d: %+v", len(entries), entries)
+	if len(entries) != 3 {
+		t.Fatalf("expected 3 compacted entries, got %d: %+v", len(entries), entries)
 	}
-	if entries[0].Text != "step one" || entries[1].Text != "hello world" {
+	if entries[0].Text != "step one" || entries[1].Text != "hello world" || entries[2].Meta["status"] != "completed" {
 		t.Fatalf("unexpected compacted entries: %+v", entries)
 	}
 	if !strings.Contains(rawText, "[thought] step one") || !strings.Contains(rawText, "hello world") {
 		t.Fatalf("expected rendered raw log text, got:\n%s", rawText)
+	}
+}
+
+func TestRunLogBufferSoftCap(t *testing.T) {
+	buf := &runLogBuffer{maxBytes: 128}
+	ts := time.Date(2026, 12, 13, 10, 0, 0, 0, time.UTC)
+
+	buf.Append(domain.RunLogChunk{Stream: "stdout", Kind: domain.RunLogKindMessage, Text: strings.Repeat("a", 100), Timestamp: ts})
+	buf.Append(domain.RunLogChunk{Stream: "stdout", Kind: domain.RunLogKindMessage, Text: "dropped-1", Timestamp: ts})
+	buf.Append(domain.RunLogChunk{Stream: "stdout", Kind: domain.RunLogKindMessage, Text: "dropped-2", Timestamp: ts})
+
+	snap := buf.Snapshot()
+	if len(snap) != 2 {
+		t.Fatalf("expected 1 normal entry + 1 truncation notice, got %d: %+v", len(snap), snap)
+	}
+	if snap[1].Kind != domain.RunLogKindSystem || !strings.Contains(snap[1].Text, "memory limit") {
+		t.Fatalf("expected truncation system notice, got %+v", snap[1])
+	}
+}
+
+func TestRunLogBroadcasterCompactsAndThrottles(t *testing.T) {
+	buf := newRunLogBuffer()
+	var emitted []domain.RunLogChunk
+	bc := newRunLogBroadcaster(buf, 500*time.Millisecond, func(entry domain.RunLogChunk) {
+		emitted = append(emitted, entry)
+	})
+	ts := time.Date(2026, 12, 13, 10, 0, 0, 0, time.UTC)
+
+	// Rapid streaming thought deltas: first emits immediately, middle ones are throttled.
+	bc.Emit(domain.RunLogChunk{Stream: "stdout", Kind: domain.RunLogKindThought, Text: "step ", Timestamp: ts})
+	bc.Emit(domain.RunLogChunk{Stream: "stdout", Kind: domain.RunLogKindThought, Text: "one ", Timestamp: ts.Add(time.Millisecond)})
+	bc.Emit(domain.RunLogChunk{Stream: "stdout", Kind: domain.RunLogKindThought, Text: "done", Timestamp: ts.Add(2 * time.Millisecond)})
+	if len(emitted) != 1 || emitted[0].Seq != 1 || emitted[0].Text != "step " {
+		t.Fatalf("expected only initial thought chunk before flush, got %+v", emitted)
+	}
+
+	// Switching to a tool block must flush the final compacted thought first, then emit the tool.
+	bc.Emit(domain.RunLogChunk{
+		Stream: "stdout", Kind: domain.RunLogKindTool, Text: "read",
+		Meta: map[string]any{"tool_call_id": "t1", "status": "in_progress"}, Timestamp: ts.Add(3 * time.Millisecond),
+	})
+	if len(emitted) != 3 {
+		t.Fatalf("expected flushed thought + tool event (3 total), got %d: %+v", len(emitted), emitted)
+	}
+	if emitted[1].Seq != 1 || emitted[1].Text != "step one done" {
+		t.Fatalf("expected flushed thought with full compacted text, got %+v", emitted[1])
+	}
+	if emitted[2].Seq != 2 || emitted[2].Kind != domain.RunLogKindTool || emitted[2].Meta["status"] != "in_progress" {
+		t.Fatalf("expected tool start at seq 2, got %+v", emitted[2])
+	}
+
+	// Tool status update emits immediately with the same seq and merged metadata.
+	bc.Emit(domain.RunLogChunk{
+		Stream: "stdout", Kind: domain.RunLogKindTool, Text: "",
+		Meta: map[string]any{"tool_call_id": "t1", "status": "completed", "raw_output": "ok"}, Timestamp: ts.Add(4 * time.Millisecond),
+	})
+	if len(emitted) != 4 || emitted[3].Seq != 2 || emitted[3].Meta["status"] != "completed" || emitted[3].Text != "read" {
+		t.Fatalf("expected immediate merged tool completion at seq 2, got %+v", emitted)
+	}
+
+	// Trailing streaming message deltas should flush on Close().
+	bc.Emit(domain.RunLogChunk{Stream: "stdout", Kind: domain.RunLogKindMessage, Text: "hello ", Meta: map[string]any{"delta": true}, Timestamp: ts.Add(5 * time.Millisecond)})
+	bc.Emit(domain.RunLogChunk{Stream: "stdout", Kind: domain.RunLogKindMessage, Text: "world", Meta: map[string]any{"delta": true}, Timestamp: ts.Add(6 * time.Millisecond)})
+	if len(emitted) != 5 {
+		t.Fatalf("expected trailing delta to be throttled before Close, got %d", len(emitted))
+	}
+	bc.Close()
+	if len(emitted) != 6 || emitted[5].Seq != 3 || emitted[5].Text != "hello world" {
+		t.Fatalf("expected Close to flush final compacted message at seq 3, got %+v", emitted)
 	}
 }

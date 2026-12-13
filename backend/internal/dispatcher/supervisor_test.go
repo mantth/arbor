@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"strings"
 	"testing"
 	"time"
@@ -608,5 +609,108 @@ func TestSupervisorWakeRequiresPermission(t *testing.T) {
 	wakerActor.Agent = updated
 	if err := sup.TriggerAgent(ctx, wakerActor, team.ID, target.ID); err != nil {
 		t.Fatalf("expected wake to succeed with agent.wake, got %v", err)
+	}
+}
+
+func TestSupervisorActiveRunLogsServedFromMemoryUntilPersisted(t *testing.T) {
+	ctx := context.Background()
+	hub, sup, human := setupTestSupervisor(t)
+
+	team, err := hub.CreateTeam(ctx, human, service.CreateTeamInput{Name: "Live Log Team"})
+	if err != nil {
+		t.Fatalf("create team: %v", err)
+	}
+
+	agent, err := hub.CreateAgent(ctx, human, team.ID, service.CreateAgentInput{
+		Name:         "slow-worker",
+		Role:         domain.RoleDeveloper,
+		ApprovalMode: domain.ApprovalModeAuto,
+		RuntimeType:  domain.RuntimeCustomCmd,
+		BinaryPath:   "/bin/sh",
+		ExtraArgs:    []string{"-c", `echo "live-line-1"; sleep 0.35; echo "live-line-2"`},
+		AutoDispatch: true,
+	})
+	if err != nil {
+		t.Fatalf("create agent: %v", err)
+	}
+
+	if _, err := hub.SendMessage(ctx, human, team.ID, service.SendMessageInput{
+		TargetType:     domain.TargetAgent,
+		TargetAgentIDs: []string{agent.ID},
+		Kind:           domain.MessageKindTask,
+		Title:          "Live log test",
+		Body:           "Produce output in two steps",
+	}); err != nil {
+		t.Fatalf("send message: %v", err)
+	}
+
+	// Wait until the run is active and live-line-1 is readable from memory.
+	deadline := time.Now().Add(5 * time.Second)
+	var runningRun *domain.AgentRun
+	var sawLiveLine bool
+	for time.Now().Before(deadline) {
+		runs, err := hub.ListAgentRuns(ctx, human, team.ID, agent.ID, "", 10, 0)
+		if err == nil && len(runs) > 0 {
+			r := runs[0]
+			if r.Status == domain.RunStatusRunning {
+				runningRun = &r
+				raw, _, readErr := sup.ReadRunLogBundle(ctx, human, team.ID, r.ID)
+				if readErr == nil && strings.Contains(raw, "live-line-1") {
+					sawLiveLine = true
+					break
+				}
+			}
+		}
+		time.Sleep(25 * time.Millisecond)
+	}
+	if !sawLiveLine || runningRun == nil {
+		t.Fatalf("expected to read live-line-1 from active run memory buffer before completion")
+	}
+
+	// While running, neither uncompressed .jsonl nor final .jsonl.gz should be on disk.
+	if _, err := os.Stat(runningRun.LogPath); !os.IsNotExist(err) {
+		t.Fatalf("expected no .jsonl.gz on disk while run is active, got err=%v", err)
+	}
+	if _, err := os.Stat(strings.TrimSuffix(runningRun.LogPath, ".gz")); !os.IsNotExist(err) {
+		t.Fatalf("expected no intermediate .jsonl on disk while run is active, got err=%v", err)
+	}
+
+	// Wait for completion and verify persisted .jsonl.gz and memory cleanup.
+	var finished *domain.AgentRun
+	for time.Now().Before(deadline) {
+		runs, err := hub.ListAgentRuns(ctx, human, team.ID, agent.ID, "", 10, 0)
+		if err == nil && len(runs) > 0 && runs[0].Status == domain.RunStatusSucceeded {
+			r := runs[0]
+			finished = &r
+			break
+		}
+		time.Sleep(25 * time.Millisecond)
+	}
+	if finished == nil {
+		t.Fatalf("expected run to finish within timeout")
+	}
+	if !strings.HasSuffix(finished.LogPath, ".jsonl.gz") {
+		t.Fatalf("expected persisted log path to end with .jsonl.gz, got %q", finished.LogPath)
+	}
+	if _, err := os.Stat(finished.LogPath); err != nil {
+		t.Fatalf("expected persisted .jsonl.gz file to exist: %v", err)
+	}
+	if _, err := os.Stat(strings.TrimSuffix(finished.LogPath, ".gz")); !os.IsNotExist(err) {
+		t.Fatalf("expected no leftover uncompressed .jsonl file, got err=%v", err)
+	}
+
+	sup.mu.RLock()
+	_, stillInMemory := sup.activeRunLogs[finished.ID]
+	sup.mu.RUnlock()
+	if stillInMemory {
+		t.Fatalf("expected activeRunLogs entry to be cleaned up after completion")
+	}
+
+	raw, _, err := sup.ReadRunLogBundle(ctx, human, team.ID, finished.ID)
+	if err != nil {
+		t.Fatalf("ReadRunLogBundle after completion failed: %v", err)
+	}
+	if !strings.Contains(raw, "live-line-1") || !strings.Contains(raw, "live-line-2") {
+		t.Fatalf("expected both lines in persisted gzip log, got:\n%s", raw)
 	}
 }

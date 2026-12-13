@@ -40,6 +40,7 @@ type Supervisor struct {
 	cancelAll      context.CancelFunc
 	queues         map[string]chan dispatchJob
 	activeRuns     map[string]context.CancelFunc
+	activeRunLogs  map[string]*runLogBuffer
 	wg             sync.WaitGroup
 }
 
@@ -60,6 +61,7 @@ func NewSupervisor(hub *service.Hub, registry *runtime.Registry, logsDir string,
 		maxRunsPerTeam: 200,
 		queues:         make(map[string]chan dispatchJob),
 		activeRuns:     make(map[string]context.CancelFunc),
+		activeRunLogs:  make(map[string]*runLogBuffer),
 	}
 }
 
@@ -277,6 +279,13 @@ func (s *Supervisor) ReadRunLogBundle(ctx context.Context, actor domain.Actor, t
 	if err != nil {
 		return "", nil, err
 	}
+	s.mu.RLock()
+	activeBuf := s.activeRunLogs[runID]
+	s.mu.RUnlock()
+	if activeBuf != nil {
+		entries := activeBuf.Snapshot()
+		return formatRunLogEntries(entries), entries, nil
+	}
 	if run.LogPath == "" {
 		return "", nil, nil
 	}
@@ -458,7 +467,7 @@ func (s *Supervisor) executeItem(
 
 	now := time.Now().UTC()
 	runID := "run_" + shortUUID()
-	logPath := filepath.Join(s.logsDir, runID+".jsonl")
+	logPath := filepath.Join(s.logsDir, runID+".jsonl.gz")
 	workspaceDir := agent.WorkingDir
 
 	// Optional Git Worktree isolation for parallel local agents sharing a repo.
@@ -521,31 +530,30 @@ func (s *Supervisor) executeItem(
 	})
 
 	runCtx, cancel := context.WithTimeout(parentCtx, s.runTimeout)
+	logBuf := newRunLogBuffer()
+	logBroadcaster := newRunLogBroadcaster(logBuf, defaultRunLogFlushInterval, func(entry domain.RunLogChunk) {
+		s.hub.Broker().Publish(domain.Event{
+			Type:    "agent.run.log",
+			TeamID:  agent.TeamID,
+			Payload: entry,
+		})
+	})
 	s.mu.Lock()
 	s.activeRuns[runID] = cancel
+	s.activeRunLogs[runID] = logBuf
 	s.mu.Unlock()
 	defer func() {
+		logBroadcaster.Close()
 		cancel()
 		s.mu.Lock()
 		delete(s.activeRuns, runID)
+		delete(s.activeRunLogs, runID)
 		s.mu.Unlock()
 	}()
 
 	// Mark agent online in real-time presence while executing locally.
 	s.hub.ConnectAgentStream(context.Background(), agentActor)
 	defer s.hub.DisconnectAgentStream(agentActor, "local_run_finished")
-
-	entriesFile, _ := os.OpenFile(logPath, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600)
-	var logMu sync.Mutex
-	closeEntriesFile := func() {
-		logMu.Lock()
-		if entriesFile != nil {
-			_ = entriesFile.Close()
-			entriesFile = nil
-		}
-		logMu.Unlock()
-	}
-	defer closeEntriesFile()
 
 	writeLog := func(chunk runtime.LogChunk) {
 		kind := domain.NormalizeRunLogKind(chunk.Stream, chunk.Kind)
@@ -559,18 +567,7 @@ func (s *Supervisor) executeItem(
 			Meta:      chunk.Meta,
 			Timestamp: chunk.Timestamp,
 		}
-		logMu.Lock()
-		if entriesFile != nil {
-			if raw, err := marshalStoredRunLogEntry(entry); err == nil {
-				_, _ = entriesFile.Write(append(raw, '\n'))
-			}
-		}
-		logMu.Unlock()
-		s.hub.Broker().Publish(domain.Event{
-			Type:    "agent.run.log",
-			TeamID:  agent.TeamID,
-			Payload: entry,
-		})
+		logBroadcaster.Emit(entry)
 	}
 
 	serverURL := s.ServerURL()
@@ -665,9 +662,11 @@ func (s *Supervisor) executeItem(
 		})
 	}
 
-	closeEntriesFile()
-	if gzPath, err := finalizeRunLogFile(logPath); err == nil && gzPath != "" {
+	logBroadcaster.Close()
+	if gzPath, err := writeCompactedRunLogFile(logPath, logBuf.Snapshot()); err == nil && gzPath != "" {
 		run.LogPath = gzPath
+	} else if err != nil {
+		log.Printf("[dispatcher] write run log failed for %s: %v", runID, err)
 	}
 
 	_ = s.hub.Store().UpdateAgentRun(context.Background(), run)

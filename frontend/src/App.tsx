@@ -701,6 +701,15 @@ export default function App() {
           if (chunk.run_id) {
             setLiveLogs((prev) => {
               const list = prev[chunk.run_id] || [];
+              if (typeof chunk.seq === 'number' && chunk.seq > 0) {
+                for (let i = list.length - 1; i >= 0; i -= 1) {
+                  if (list[i].seq === chunk.seq) {
+                    const updated = [...list];
+                    updated[i] = chunk;
+                    return { ...prev, [chunk.run_id]: updated };
+                  }
+                }
+              }
               const next = list.length >= 2000 ? [...list.slice(-1999), chunk] : [...list, chunk];
               return { ...prev, [chunk.run_id]: next };
             });

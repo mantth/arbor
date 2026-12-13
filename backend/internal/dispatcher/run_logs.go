@@ -9,9 +9,15 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/songsong/ateam/backend/internal/domain"
+)
+
+const (
+	maxRunLogBufferBytes       = 32 << 20 // 32 MiB soft cap per active run
+	defaultRunLogFlushInterval = 120 * time.Millisecond
 )
 
 var legacyRunLogLine = regexp.MustCompile(`^\[([^\]]+)\]\[([^\]]+)\] ?(.*)$`)
@@ -76,16 +82,184 @@ func formatRunLogEntries(entries []domain.RunLogChunk) string {
 	return b.String()
 }
 
-// finalizeRunLogFile compacts a completed run's JSONL log and compresses it into
-// a single .jsonl.gz file, removing the temporary uncompressed .jsonl file.
-func finalizeRunLogFile(jsonlPath string) (string, error) {
-	raw, err := os.ReadFile(jsonlPath)
-	if err != nil {
-		return "", err
-	}
-	compacted := compactRunLogEntries(parseStructuredRunLogEntries(string(raw)))
+// runLogBuffer accumulates and incrementally compacts log entries in memory
+// while a run is active, avoiding per-chunk disk I/O and read-back compaction.
+type runLogBuffer struct {
+	mu        sync.Mutex
+	entries   []domain.RunLogChunk
+	approxLen int
+	maxBytes  int
+	truncated bool
+}
 
-	gzPath := jsonlPath + ".gz"
+func newRunLogBuffer() *runLogBuffer {
+	return &runLogBuffer{
+		maxBytes: maxRunLogBufferBytes,
+	}
+}
+
+// Append merges or appends entry into the buffer and returns a safe copy of the
+// resulting compacted entry (with 1-based Seq), whether the buffer changed, and
+// whether the entry was merged into the previous block.
+func (b *runLogBuffer) Append(entry domain.RunLogChunk) (domain.RunLogChunk, bool, bool) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+
+	if b.maxBytes > 0 && b.approxLen >= b.maxBytes {
+		if !b.truncated {
+			b.truncated = true
+			notice := domain.RunLogChunk{
+				Seq:       len(b.entries) + 1,
+				RunID:     entry.RunID,
+				AgentID:   entry.AgentID,
+				AgentName: entry.AgentName,
+				Stream:    "system",
+				Kind:      domain.RunLogKindSystem,
+				Text:      "Run log buffer reached memory limit; subsequent output omitted from persisted log",
+				Timestamp: entry.Timestamp,
+			}
+			b.entries = append(b.entries, notice)
+			return notice, true, false
+		}
+		return domain.RunLogChunk{}, false, false
+	}
+
+	prevLen := len(b.entries)
+	b.entries = appendCompactedRunLogEntry(b.entries, entry)
+	merged := len(b.entries) == prevLen
+	last := &b.entries[len(b.entries)-1]
+	last.Seq = len(b.entries)
+	b.approxLen += len(entry.Text) + 64
+
+	out := *last
+	out.Meta = cloneRunLogMeta(last.Meta)
+	return out, true, merged
+}
+
+func (b *runLogBuffer) Snapshot() []domain.RunLogChunk {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+
+	if len(b.entries) == 0 {
+		return nil
+	}
+	out := make([]domain.RunLogChunk, len(b.entries))
+	for i, entry := range b.entries {
+		entry.Seq = i + 1
+		entry.Meta = cloneRunLogMeta(entry.Meta)
+		out[i] = entry
+	}
+	return out
+}
+
+// runLogBroadcaster compacts incoming chunks into a runLogBuffer and publishes
+// readable compacted blocks (with stable 1-based Seq) to subscribers, lightly
+// throttling rapid streaming deltas within the same block.
+type runLogBroadcaster struct {
+	mu          sync.Mutex
+	buf         *runLogBuffer
+	publish     func(domain.RunLogChunk)
+	interval    time.Duration
+	pending     *domain.RunLogChunk
+	lastSentSeq int
+	lastSentAt  time.Time
+	timer       *time.Timer
+	closed      bool
+}
+
+func newRunLogBroadcaster(buf *runLogBuffer, interval time.Duration, publish func(domain.RunLogChunk)) *runLogBroadcaster {
+	return &runLogBroadcaster{
+		buf:      buf,
+		publish:  publish,
+		interval: interval,
+	}
+}
+
+func (b *runLogBroadcaster) Emit(entry domain.RunLogChunk) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+
+	compacted, changed, merged := b.buf.Append(entry)
+	if !changed || b.closed || b.publish == nil {
+		return
+	}
+
+	// If a new block started while an earlier streaming block had a pending
+	// throttled update, flush the previous block first so its final text is never lost.
+	if b.pending != nil && b.pending.Seq != compacted.Seq {
+		prev := *b.pending
+		b.pending = nil
+		b.stopTimerLocked()
+		b.publish(prev)
+	}
+
+	isStreaming := compacted.Kind == domain.RunLogKindThought ||
+		(compacted.Kind == domain.RunLogKindMessage && runLogMetaBool(compacted.Meta, "delta"))
+	now := time.Now()
+	if !merged || !isStreaming || b.interval <= 0 || b.lastSentSeq != compacted.Seq || now.Sub(b.lastSentAt) >= b.interval {
+		b.stopTimerLocked()
+		b.pending = nil
+		b.lastSentSeq = compacted.Seq
+		b.lastSentAt = now
+		b.publish(compacted)
+		return
+	}
+
+	copyEntry := compacted
+	b.pending = &copyEntry
+	if b.timer == nil {
+		wait := b.interval - now.Sub(b.lastSentAt)
+		if wait <= 0 {
+			wait = b.interval
+		}
+		b.timer = time.AfterFunc(wait, b.flushPending)
+	}
+}
+
+func (b *runLogBroadcaster) flushPending() {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+
+	b.timer = nil
+	if b.closed || b.pending == nil || b.publish == nil {
+		return
+	}
+	entry := *b.pending
+	b.pending = nil
+	b.lastSentSeq = entry.Seq
+	b.lastSentAt = time.Now()
+	b.publish(entry)
+}
+
+func (b *runLogBroadcaster) Close() {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+
+	if b.closed {
+		return
+	}
+	b.closed = true
+	b.stopTimerLocked()
+	if b.pending != nil && b.publish != nil {
+		entry := *b.pending
+		b.pending = nil
+		b.publish(entry)
+	}
+}
+
+func (b *runLogBroadcaster) stopTimerLocked() {
+	if b.timer != nil {
+		b.timer.Stop()
+		b.timer = nil
+	}
+}
+
+// writeCompactedRunLogFile writes already-compacted log entries directly into a
+// gzip-compressed JSONL file via atomic rename.
+func writeCompactedRunLogFile(gzPath string, entries []domain.RunLogChunk) (string, error) {
+	if !strings.HasSuffix(gzPath, ".gz") {
+		gzPath += ".gz"
+	}
 	tmpPath := gzPath + ".tmp"
 	f, err := os.OpenFile(tmpPath, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600)
 	if err != nil {
@@ -97,7 +271,7 @@ func finalizeRunLogFile(jsonlPath string) (string, error) {
 		_ = os.Remove(tmpPath)
 		return "", err
 	}
-	for _, entry := range compacted {
+	for _, entry := range entries {
 		line, marshalErr := marshalStoredRunLogEntry(entry)
 		if marshalErr != nil {
 			continue
@@ -122,7 +296,6 @@ func finalizeRunLogFile(jsonlPath string) (string, error) {
 		_ = os.Remove(tmpPath)
 		return "", err
 	}
-	_ = os.Remove(jsonlPath)
 	return gzPath, nil
 }
 
@@ -248,41 +421,57 @@ func compactRunLogEntries(entries []domain.RunLogChunk) []domain.RunLogChunk {
 	}
 	out := make([]domain.RunLogChunk, 0, len(entries))
 	for _, entry := range entries {
-		entry.Kind = domain.NormalizeRunLogKind(entry.Stream, entry.Kind)
-		if len(out) > 0 {
-			last := &out[len(out)-1]
-			switch entry.Kind {
-			case domain.RunLogKindMessage:
-				if last.Kind == entry.Kind && runLogMetaBool(last.Meta, "delta") && runLogMetaBool(entry.Meta, "delta") {
-					last.Text += entry.Text
-					last.Timestamp = entry.Timestamp
-					continue
-				}
-			case domain.RunLogKindThought:
-				if last.Kind == entry.Kind {
-					last.Text += entry.Text
-					last.Timestamp = entry.Timestamp
-					continue
-				}
-			case domain.RunLogKindTool:
-				id := runLogMetaString(entry.Meta, "tool_call_id")
-				if last.Kind == entry.Kind && id != "" && id == runLogMetaString(last.Meta, "tool_call_id") {
-					mergeToolLogEntry(last, entry)
-					last.Timestamp = entry.Timestamp
-					continue
-				}
-			case domain.RunLogKindPlan:
-				if last.Kind == entry.Kind {
-					last.Text = entry.Text
-					last.Meta = entry.Meta
-					last.Timestamp = entry.Timestamp
-					continue
-				}
-			}
-		}
-		out = append(out, entry)
+		out = appendCompactedRunLogEntry(out, entry)
 	}
 	return out
+}
+
+func appendCompactedRunLogEntry(out []domain.RunLogChunk, entry domain.RunLogChunk) []domain.RunLogChunk {
+	entry.Kind = domain.NormalizeRunLogKind(entry.Stream, entry.Kind)
+	if len(out) > 0 {
+		last := &out[len(out)-1]
+		switch entry.Kind {
+		case domain.RunLogKindMessage:
+			if last.Kind == entry.Kind && runLogMetaBool(last.Meta, "delta") && runLogMetaBool(entry.Meta, "delta") {
+				last.Text += entry.Text
+				last.Timestamp = entry.Timestamp
+				return out
+			}
+		case domain.RunLogKindThought:
+			if last.Kind == entry.Kind {
+				last.Text += entry.Text
+				last.Timestamp = entry.Timestamp
+				return out
+			}
+		case domain.RunLogKindTool:
+			id := runLogMetaString(entry.Meta, "tool_call_id")
+			if last.Kind == entry.Kind && id != "" && id == runLogMetaString(last.Meta, "tool_call_id") {
+				mergeToolLogEntry(last, entry)
+				last.Timestamp = entry.Timestamp
+				return out
+			}
+		case domain.RunLogKindPlan:
+			if last.Kind == entry.Kind {
+				last.Text = entry.Text
+				last.Meta = cloneRunLogMeta(entry.Meta)
+				last.Timestamp = entry.Timestamp
+				return out
+			}
+		}
+	}
+	entry.Meta = cloneRunLogMeta(entry.Meta)
+	return append(out, entry)
+}
+
+func cloneRunLogMeta(meta map[string]any) map[string]any {
+	if meta == nil {
+		return nil
+	}
+	cloned := make(map[string]any, len(meta))
+	for k, v := range meta {
+		cloned[k] = v
+	}
+	return cloned
 }
 
 func runLogMetaString(meta map[string]any, key string) string {

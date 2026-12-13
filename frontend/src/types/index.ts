@@ -178,6 +178,7 @@ export interface TerminalServerEvent {
 }
 
 export interface RunLogChunk {
+  seq?: number;
   run_id: string;
   agent_id: string;
   agent_name?: string;
