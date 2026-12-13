@@ -129,3 +129,41 @@ func TestAgentDiffIncludesWorktreeCommits(t *testing.T) {
 		t.Fatalf("expected committed change in patch:\n%s", readmeDiff.Patch)
 	}
 }
+
+func TestAgentDiffPendingWorktreeDoesNotLeakMainChanges(t *testing.T) {
+	ctx := context.Background()
+	repo := initTempGitRepo(t)
+	if err := os.WriteFile(filepath.Join(repo, "README.md"), []byte("# test\nmain dirty\n"), 0o644); err != nil {
+		t.Fatalf("modify main README: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(repo, "main-only.txt"), []byte("main untracked\n"), 0o644); err != nil {
+		t.Fatalf("write main-only.txt: %v", err)
+	}
+
+	agent := domain.Agent{
+		ID:              "agt_wt_pending",
+		Name:            "pending-agent",
+		WorkingDir:      repo,
+		WorktreeEnabled: true,
+	}
+	summary, err := GetAgentDiffSummary(ctx, agent)
+	if err != nil {
+		t.Fatalf("GetAgentDiffSummary: %v", err)
+	}
+	if !summary.IsGitRepo || !summary.WorktreeEnabled || summary.WorktreeExists {
+		t.Fatalf("expected pending worktree summary, got %+v", summary)
+	}
+	wantPath := filepath.Join(repo, worktreeDirName, "pending-agent")
+	if summary.WorkspacePath != wantPath {
+		t.Fatalf("expected workspace path %q, got %q", wantPath, summary.WorkspacePath)
+	}
+	if summary.Branch != "ateam/pending-agent" {
+		t.Fatalf("expected branch ateam/pending-agent, got %q", summary.Branch)
+	}
+	if len(summary.Files) != 0 || summary.Additions != 0 || summary.Deletions != 0 {
+		t.Fatalf("expected no leaked main workspace changes, got %+v", summary)
+	}
+	if _, err := GetAgentFileDiff(ctx, agent, "README.md"); err == nil {
+		t.Fatalf("expected main workspace file diff to be rejected when worktree does not exist")
+	}
+}

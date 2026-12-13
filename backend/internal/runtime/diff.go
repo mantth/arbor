@@ -61,6 +61,10 @@ func GetAgentDiffSummary(ctx context.Context, agent domain.Agent) (domain.AgentD
 	summary.WorktreeExists = ws.worktreeExists
 	summary.IsGitRepo = true
 
+	if ws.worktreeEnabled && !ws.worktreeExists {
+		return summary, nil
+	}
+
 	files, additions, deletions, truncated, err := collectChangedFiles(ctx, ws)
 	if err != nil {
 		return summary, err
@@ -156,14 +160,21 @@ func resolveDiffWorkspace(ctx context.Context, agent domain.Agent) (diffWorkspac
 
 	workspaceDir := workingDir
 	if agent.WorktreeEnabled {
-		if mainRoot, err := gitRepoRoot(ctx, workingDir); err == nil {
-			wtPath := filepath.Join(mainRoot, worktreeDirName, sanitizeServerKey(agent.Name))
-			if _, err := os.Stat(filepath.Join(wtPath, ".git")); err == nil {
-				workspaceDir = wtPath
-				ws.worktreeExists = true
-			}
-			ws.mainRoot = mainRoot
+		mainRoot, err := gitRepoRoot(ctx, workingDir)
+		if err != nil {
+			return ws, fmt.Errorf("not a git repository: %w", err)
 		}
+		safeName := sanitizeServerKey(agent.Name)
+		wtPath := filepath.Join(mainRoot, worktreeDirName, safeName)
+		ws.mainRoot = mainRoot
+		if _, err := os.Stat(filepath.Join(wtPath, ".git")); err != nil {
+			ws.root = wtPath
+			ws.branch = "ateam/" + safeName
+			ws.worktreeExists = false
+			return ws, nil
+		}
+		workspaceDir = wtPath
+		ws.worktreeExists = true
 	}
 
 	root, err := gitRepoRoot(ctx, workspaceDir)
