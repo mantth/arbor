@@ -361,6 +361,13 @@ func (s *Supervisor) executeItem(
 	item domain.InboxItem,
 	manual bool,
 ) bool {
+	channelType, runGroupID, runProject := domain.ResolveRunChannel(
+		item.Message.GroupID,
+		item.Message.Project,
+		item.Message.SenderType,
+		item.Message.TargetType,
+	)
+
 	// Loop guard: check hop_count against agent.MaxHops (manual wake explicitly overrides).
 	maxHops := agent.MaxHops
 	if maxHops <= 0 {
@@ -376,6 +383,9 @@ func (s *Supervisor) executeItem(
 				AgentName:    agent.Name,
 				DeliveryID:   item.Delivery.ID,
 				MessageID:    item.Message.ID,
+				ChannelType:  channelType,
+				GroupID:      runGroupID,
+				Project:      runProject,
 				RuntimeType:  agent.RuntimeType,
 				Status:       domain.RunStatusFailed,
 				WorkspaceDir: agent.WorkingDir,
@@ -407,6 +417,9 @@ func (s *Supervisor) executeItem(
 				AgentName:    agent.Name,
 				DeliveryID:   item.Delivery.ID,
 				MessageID:    item.Message.ID,
+				ChannelType:  channelType,
+				GroupID:      runGroupID,
+				Project:      runProject,
 				RuntimeType:  agent.RuntimeType,
 				Status:       domain.RunStatusFailed,
 				WorkspaceDir: agent.WorkingDir,
@@ -430,6 +443,9 @@ func (s *Supervisor) executeItem(
 		AgentName:    agent.Name,
 		DeliveryID:   item.Delivery.ID,
 		MessageID:    item.Message.ID,
+		ChannelType:  channelType,
+		GroupID:      runGroupID,
+		Project:      runProject,
 		RuntimeType:  agent.RuntimeType,
 		Status:       domain.RunStatusRunning,
 		WorkspaceDir: workspaceDir,

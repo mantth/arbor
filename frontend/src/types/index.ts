@@ -122,6 +122,9 @@ export interface AgentRun {
   agent_name?: string;
   delivery_id?: string;
   message_id?: string;
+  channel_type?: 'dm' | 'group' | 'room';
+  group_id?: string;
+  project?: string;
   runtime_type: RuntimeType;
   status: 'queued' | 'running' | 'succeeded' | 'failed' | 'canceled';
   pid?: number;

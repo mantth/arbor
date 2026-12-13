@@ -1569,7 +1569,9 @@ func (s *Store) GetAgentRun(ctx context.Context, teamID, runID string) (*domain.
 		return nil, err
 	}
 	out := m.toDomain()
-	return &out, nil
+	runs := []domain.AgentRun{out}
+	s.enrichAgentRunsChannel(ctx, teamID, runs)
+	return &runs[0], nil
 }
 
 func (s *Store) ListAgentRuns(ctx context.Context, teamID, agentID, status string, limit, offset int) ([]domain.AgentRun, error) {
@@ -1594,7 +1596,57 @@ func (s *Store) ListAgentRuns(ctx context.Context, teamID, agentID, status strin
 	for _, m := range models {
 		out = append(out, m.toDomain())
 	}
+	s.enrichAgentRunsChannel(ctx, teamID, out)
 	return out, nil
+}
+
+func (s *Store) enrichAgentRunsChannel(ctx context.Context, teamID string, runs []domain.AgentRun) {
+	if len(runs) == 0 {
+		return
+	}
+	msgIDs := make([]string, 0, len(runs))
+	seen := make(map[string]struct{}, len(runs))
+	for _, r := range runs {
+		if r.MessageID == "" {
+			continue
+		}
+		if _, ok := seen[r.MessageID]; !ok {
+			seen[r.MessageID] = struct{}{}
+			msgIDs = append(msgIDs, r.MessageID)
+		}
+	}
+	if len(msgIDs) == 0 {
+		return
+	}
+	type msgChannelRow struct {
+		ID         string
+		GroupID    string
+		Project    string
+		SenderType string
+		TargetType string
+	}
+	var rows []msgChannelRow
+	if err := s.db.WithContext(ctx).
+		Model(&MessageModel{}).
+		Select("id, group_id, project, sender_type, target_type").
+		Where("team_id = ? AND id IN ?", teamID, msgIDs).
+		Find(&rows).Error; err != nil {
+		return
+	}
+	byID := make(map[string]msgChannelRow, len(rows))
+	for _, row := range rows {
+		byID[row.ID] = row
+	}
+	for i := range runs {
+		if row, ok := byID[runs[i].MessageID]; ok {
+			runs[i].ChannelType, runs[i].GroupID, runs[i].Project = domain.ResolveRunChannel(
+				row.GroupID,
+				row.Project,
+				row.SenderType,
+				row.TargetType,
+			)
+		}
+	}
 }
 
 func (s *Store) DeleteAgentRun(ctx context.Context, teamID, runID string) error {

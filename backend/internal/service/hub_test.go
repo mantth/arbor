@@ -1584,6 +1584,127 @@ func TestAgentRunPaginationAndDelete(t *testing.T) {
 	}
 }
 
+func TestAgentRunsChannelContext(t *testing.T) {
+	ctx := context.Background()
+	hub, cleanup := setupTestHub(t, filepath.Join(t.TempDir(), "run-channel-context.db"))
+	defer cleanup()
+
+	team, err := hub.CreateTeam(ctx, humanActor(), service.CreateTeamInput{Name: "ChannelTeam"})
+	if err != nil {
+		t.Fatalf("create team: %v", err)
+	}
+	alice, err := hub.CreateAgent(ctx, humanActor(), team.ID, service.CreateAgentInput{
+		Name:         "alice",
+		Role:         domain.RoleDeveloper,
+		ApprovalMode: domain.ApprovalModeAuto,
+	})
+	if err != nil {
+		t.Fatalf("create alice: %v", err)
+	}
+	bob, err := hub.CreateAgent(ctx, humanActor(), team.ID, service.CreateAgentInput{
+		Name:         "bob",
+		Role:         domain.RoleReviewer,
+		ApprovalMode: domain.ApprovalModeAuto,
+	})
+	if err != nil {
+		t.Fatalf("create bob: %v", err)
+	}
+	group, err := hub.CreateChatGroup(ctx, humanActor(), team.ID, service.CreateChatGroupInput{
+		Name:           "Backend Squad",
+		MemberAgentIDs: []string{alice.ID, bob.ID},
+	})
+	if err != nil {
+		t.Fatalf("create group: %v", err)
+	}
+
+	dmMsg, err := hub.SendMessage(ctx, humanActor(), team.ID, service.SendMessageInput{
+		TargetType:     domain.TargetAgent,
+		TargetAgentIDs: []string{alice.ID},
+		Body:           "private dm",
+	})
+	if err != nil {
+		t.Fatalf("send dm: %v", err)
+	}
+	groupMsg, err := hub.SendMessage(ctx, humanActor(), team.ID, service.SendMessageInput{
+		TargetType: domain.TargetGroup,
+		GroupID:    group.ID,
+		Body:       "group task",
+	})
+	if err != nil {
+		t.Fatalf("send group msg: %v", err)
+	}
+	roomMsg, err := hub.SendMessage(ctx, humanActor(), team.ID, service.SendMessageInput{
+		TargetType: domain.TargetTeam,
+		Body:       "chatroom task",
+	})
+	if err != nil {
+		t.Fatalf("send room msg: %v", err)
+	}
+	agentToAgentMsg, err := hub.SendMessage(ctx, agentActor(bob), team.ID, service.SendMessageInput{
+		TargetType:     domain.TargetAgent,
+		TargetAgentIDs: []string{alice.ID},
+		Body:           "agent handoff",
+	})
+	if err != nil {
+		t.Fatalf("send agent-to-agent msg: %v", err)
+	}
+
+	now := time.Now().UTC()
+	fixtures := []struct {
+		id          string
+		messageID   string
+		wantChannel string
+		wantGroupID string
+	}{
+		{id: "run_dm", messageID: dmMsg.ID, wantChannel: domain.RunChannelDM, wantGroupID: ""},
+		{id: "run_group", messageID: groupMsg.ID, wantChannel: domain.RunChannelGroup, wantGroupID: group.ID},
+		{id: "run_room", messageID: roomMsg.ID, wantChannel: domain.RunChannelRoom, wantGroupID: ""},
+		{id: "run_a2a", messageID: agentToAgentMsg.ID, wantChannel: domain.RunChannelRoom, wantGroupID: ""},
+	}
+	for i, fx := range fixtures {
+		run := &domain.AgentRun{
+			ID:          fx.id,
+			TeamID:      team.ID,
+			AgentID:     alice.ID,
+			AgentName:   alice.Name,
+			MessageID:   fx.messageID,
+			RuntimeType: domain.RuntimeCustomCmd,
+			Status:      domain.RunStatusRunning,
+			CreatedAt:   now.Add(time.Duration(i) * time.Second),
+		}
+		if err := hub.Store().CreateAgentRun(ctx, run); err != nil {
+			t.Fatalf("create run %s: %v", fx.id, err)
+		}
+	}
+
+	listed, err := hub.ListAgentRuns(ctx, humanActor(), team.ID, alice.ID, "", 10, 0)
+	if err != nil {
+		t.Fatalf("list runs: %v", err)
+	}
+	byID := make(map[string]domain.AgentRun, len(listed))
+	for _, r := range listed {
+		byID[r.ID] = r
+	}
+	for _, fx := range fixtures {
+		got, ok := byID[fx.id]
+		if !ok {
+			t.Fatalf("missing run %s in list", fx.id)
+		}
+		if got.ChannelType != fx.wantChannel || got.GroupID != fx.wantGroupID || got.Project != "default" {
+			t.Fatalf("list run %s: got channel=%q group=%q project=%q, want channel=%q group=%q project=%q",
+				fx.id, got.ChannelType, got.GroupID, got.Project, fx.wantChannel, fx.wantGroupID, "default")
+		}
+		single, err := hub.GetAgentRun(ctx, humanActor(), team.ID, fx.id)
+		if err != nil {
+			t.Fatalf("get run %s: %v", fx.id, err)
+		}
+		if single.ChannelType != fx.wantChannel || single.GroupID != fx.wantGroupID || single.Project != "default" {
+			t.Fatalf("get run %s: got channel=%q group=%q project=%q, want channel=%q group=%q project=%q",
+				fx.id, single.ChannelType, single.GroupID, single.Project, fx.wantChannel, fx.wantGroupID, "default")
+		}
+	}
+}
+
 func TestChatDeliveryPolicies(t *testing.T) {
 	ctx := context.Background()
 	hub, cleanup := setupTestHub(t, filepath.Join(t.TempDir(), "delivery-policies.db"))

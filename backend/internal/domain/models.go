@@ -263,6 +263,12 @@ type Agent struct {
 	UpdatedAt             time.Time         `json:"updated_at"`
 }
 
+const (
+	RunChannelDM    = "dm"
+	RunChannelGroup = "group"
+	RunChannelRoom  = "room"
+)
+
 type AgentRun struct {
 	ID           string     `json:"id"`
 	TeamID       string     `json:"team_id"`
@@ -270,6 +276,9 @@ type AgentRun struct {
 	AgentName    string     `json:"agent_name,omitempty"`
 	DeliveryID   string     `json:"delivery_id,omitempty"`
 	MessageID    string     `json:"message_id,omitempty"`
+	ChannelType  string     `json:"channel_type,omitempty"`
+	GroupID      string     `json:"group_id,omitempty"`
+	Project      string     `json:"project,omitempty"`
 	RuntimeType  string     `json:"runtime_type"`
 	Status       string     `json:"status"`
 	PID          int        `json:"pid,omitempty"`
@@ -282,6 +291,20 @@ type AgentRun struct {
 	StartedAt    *time.Time `json:"started_at,omitempty"`
 	FinishedAt   *time.Time `json:"finished_at,omitempty"`
 	CreatedAt    time.Time  `json:"created_at"`
+}
+
+// ResolveRunChannel determines which UI conversation channel a run belongs to
+// based on its trigger message's routing fields.
+func ResolveRunChannel(groupID, project, senderType, targetType string) (channelType, resolvedGroupID, resolvedProject string) {
+	resolvedProject = project
+	if groupID != "" {
+		return RunChannelGroup, groupID, resolvedProject
+	}
+	if (senderType == ActorHuman && targetType == TargetAgent) ||
+		(senderType == ActorAgent && targetType == TargetHuman) {
+		return RunChannelDM, "", resolvedProject
+	}
+	return RunChannelRoom, "", resolvedProject
 }
 
 type DetectedRuntime struct {

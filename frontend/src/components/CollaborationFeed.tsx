@@ -696,11 +696,38 @@ export function CollaborationFeed({
     () =>
       runs.filter((r) => {
         if (r.status !== 'running') return false;
+        if (r.channel_type) {
+          if (activeProjectKey && r.project !== activeProjectKey) return false;
+          if (dmAgent) return r.channel_type === 'dm' && r.agent_id === dmAgent.id;
+          if (group) return r.channel_type === 'group' && r.group_id === group.id;
+          return r.channel_type === 'room';
+        }
+        if (r.message_id) {
+          const triggerMsg = messageById.get(r.message_id);
+          if (!triggerMsg) return false;
+          if (activeProjectKey && triggerMsg.project !== activeProjectKey) return false;
+          if (group) return triggerMsg.group_id === group.id;
+          if (dmAgent) {
+            return (
+              !triggerMsg.group_id &&
+              r.agent_id === dmAgent.id &&
+              (dmMessageIds.has(triggerMsg.id) || isDirectHumanAgentMessage(triggerMsg, dmAgent.id))
+            );
+          }
+          return (
+            !triggerMsg.group_id &&
+            (triggerMsg.sender_type === 'system' ||
+              !(
+                triggerMsg.target_type === 'human' ||
+                (triggerMsg.sender_type === 'human' && triggerMsg.target_type === 'agent')
+              ))
+          );
+        }
         if (dmAgent) return r.agent_id === dmAgent.id;
         if (group) return group.member_agent_ids.includes(r.agent_id);
         return true;
       }),
-    [runs, dmAgent, group],
+    [runs, dmAgent, group, activeProjectKey, messageById, dmMessageIds],
   );
 
   const triggerLoadOlder = () => {
