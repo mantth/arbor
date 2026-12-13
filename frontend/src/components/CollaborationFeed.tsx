@@ -769,12 +769,20 @@ export function CollaborationFeed({
     }
   }, [chronologicalMessages, activeRuns.length, channelKey]);
 
-  // Auto-resize composer textarea
-  useEffect(() => {
+  const isComposingRef = useRef(false);
+
+  const resizeComposerTextarea = () => {
     const el = textareaRef.current;
     if (!el) return;
     el.style.height = 'auto';
     el.style.height = `${Math.min(el.scrollHeight, 160)}px`;
+  };
+
+  // Auto-resize composer textarea (skip during active IME composition to avoid
+  // triggering synchronous reflows that can detach Windows WebView2 IME popups).
+  useEffect(() => {
+    if (isComposingRef.current) return;
+    resizeComposerTextarea();
   }, [body]);
 
   const toggleAgentSelection = (id: string) => {
@@ -2435,6 +2443,13 @@ export function CollaborationFeed({
               rows={1}
               value={body}
               onChange={(e) => handleBodyChange(e.target.value)}
+              onCompositionStart={() => {
+                isComposingRef.current = true;
+              }}
+              onCompositionEnd={() => {
+                isComposingRef.current = false;
+                resizeComposerTextarea();
+              }}
               onKeyDown={handleKeyDown}
               aria-autocomplete="list"
               aria-controls={mentionQuery !== null && mentionCandidates.length > 0 ? 'mention-candidates' : undefined}
