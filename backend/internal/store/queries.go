@@ -1661,3 +1661,116 @@ func (s *Store) DeleteAgentRun(ctx context.Context, teamID, runID string) error 
 	}
 	return nil
 }
+
+// ClearAgentRuns deletes all non-running runs in a team matching optional agentID/status filters.
+// It returns the log paths of deleted runs so callers can remove them from disk.
+func (s *Store) ClearAgentRuns(ctx context.Context, teamID, agentID, status string) ([]string, int64, error) {
+	if status == domain.RunStatusRunning {
+		return nil, 0, nil
+	}
+	q := s.db.WithContext(ctx).Model(&AgentRunModel{}).
+		Where("team_id = ? AND status <> ?", teamID, domain.RunStatusRunning)
+	if agentID != "" {
+		q = q.Where("agent_id = ?", agentID)
+	}
+	if status != "" {
+		q = q.Where("status = ?", status)
+	}
+	var rows []struct {
+		ID      string
+		LogPath string
+	}
+	if err := q.Select("id, log_path").Find(&rows).Error; err != nil {
+		return nil, 0, err
+	}
+	if len(rows) == 0 {
+		return nil, 0, nil
+	}
+	ids := make([]string, 0, len(rows))
+	logPaths := make([]string, 0, len(rows))
+	for _, r := range rows {
+		ids = append(ids, r.ID)
+		if r.LogPath != "" {
+			logPaths = append(logPaths, r.LogPath)
+		}
+	}
+	res := s.db.WithContext(ctx).
+		Where("team_id = ? AND id IN ?", teamID, ids).
+		Delete(&AgentRunModel{})
+	if res.Error != nil {
+		return nil, 0, res.Error
+	}
+	return logPaths, res.RowsAffected, nil
+}
+
+// PruneAgentRuns removes completed runs older than olderThan (when non-zero)
+// and enforces a per-team maximum of maxPerTeam completed runs (when > 0).
+// Running runs are never pruned.
+func (s *Store) PruneAgentRuns(ctx context.Context, olderThan time.Time, maxPerTeam int) ([]string, int64, error) {
+	deleteIDs := make(map[string]string) // id -> log_path
+
+	if !olderThan.IsZero() {
+		var expired []struct {
+			ID      string
+			LogPath string
+		}
+		if err := s.db.WithContext(ctx).
+			Model(&AgentRunModel{}).
+			Select("id, log_path").
+			Where("status <> ? AND created_at < ?", domain.RunStatusRunning, olderThan.UTC()).
+			Find(&expired).Error; err != nil {
+			return nil, 0, err
+		}
+		for _, r := range expired {
+			deleteIDs[r.ID] = r.LogPath
+		}
+	}
+
+	if maxPerTeam > 0 {
+		var teamIDs []string
+		if err := s.db.WithContext(ctx).
+			Model(&AgentRunModel{}).
+			Where("status <> ?", domain.RunStatusRunning).
+			Distinct("team_id").
+			Pluck("team_id", &teamIDs).Error; err != nil {
+			return nil, 0, err
+		}
+		for _, tid := range teamIDs {
+			var excess []struct {
+				ID      string
+				LogPath string
+			}
+			if err := s.db.WithContext(ctx).
+				Model(&AgentRunModel{}).
+				Select("id, log_path").
+				Where("team_id = ? AND status <> ?", tid, domain.RunStatusRunning).
+				Order("created_at DESC").
+				Offset(maxPerTeam).
+				Find(&excess).Error; err != nil {
+				return nil, 0, err
+			}
+			for _, r := range excess {
+				deleteIDs[r.ID] = r.LogPath
+			}
+		}
+	}
+
+	if len(deleteIDs) == 0 {
+		return nil, 0, nil
+	}
+	ids := make([]string, 0, len(deleteIDs))
+	logPaths := make([]string, 0, len(deleteIDs))
+	for id, lp := range deleteIDs {
+		ids = append(ids, id)
+		if lp != "" {
+			logPaths = append(logPaths, lp)
+		}
+	}
+	res := s.db.WithContext(ctx).
+		Where("id IN ? AND status <> ?", ids, domain.RunStatusRunning).
+		Delete(&AgentRunModel{})
+	if res.Error != nil {
+		return nil, 0, res.Error
+	}
+	return logPaths, res.RowsAffected, nil
+}

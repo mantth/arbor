@@ -144,6 +144,7 @@ func (s *Server) registerRoutes() {
 
 		// Local Agent Execution Runs
 		v1.GET("/teams/:teamID/runs", s.handleListAgentRuns)
+		v1.DELETE("/teams/:teamID/runs", s.handleClearAgentRuns)
 		v1.GET("/teams/:teamID/runs/:runID/logs", s.handleGetAgentRunLogs)
 		v1.POST("/teams/:teamID/runs/:runID/cancel", s.handleCancelAgentRun)
 		v1.DELETE("/teams/:teamID/runs/:runID", s.handleDeleteAgentRun)

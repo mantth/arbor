@@ -431,6 +431,15 @@ export const api = {
     request<{ ok: boolean; run_id: string }>(`/api/v1/teams/${teamId}/runs/${runId}`, {
       method: 'DELETE',
     }),
+  clearAgentRuns: (teamId: string, params?: { agent_id?: string; status?: string }) => {
+    const qs = new URLSearchParams();
+    if (params?.agent_id) qs.set('agent_id', params.agent_id);
+    if (params?.status) qs.set('status', params.status);
+    const suffix = qs.toString() ? `?${qs.toString()}` : '';
+    return request<{ ok: boolean; deleted: number }>(`/api/v1/teams/${teamId}/runs${suffix}`, {
+      method: 'DELETE',
+    });
+  },
 
   listAgentTerminals: (teamId: string) =>
     request<{ terminals: AgentTerminalStatus[] }>(`/api/v1/teams/${teamId}/terminals`).then(

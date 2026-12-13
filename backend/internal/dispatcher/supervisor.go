@@ -31,14 +31,16 @@ type Supervisor struct {
 	logsDir    string
 	runTimeout time.Duration
 
-	mu         sync.RWMutex
-	serverURL  string
-	started    bool
-	sub        *broker.Subscriber
-	cancelAll  context.CancelFunc
-	queues     map[string]chan dispatchJob
-	activeRuns map[string]context.CancelFunc
-	wg         sync.WaitGroup
+	mu             sync.RWMutex
+	serverURL      string
+	retentionDays  int
+	maxRunsPerTeam int
+	started        bool
+	sub            *broker.Subscriber
+	cancelAll      context.CancelFunc
+	queues         map[string]chan dispatchJob
+	activeRuns     map[string]context.CancelFunc
+	wg             sync.WaitGroup
 }
 
 func NewSupervisor(hub *service.Hub, registry *runtime.Registry, logsDir string, runTimeout time.Duration) *Supervisor {
@@ -50,13 +52,26 @@ func NewSupervisor(hub *service.Hub, registry *runtime.Registry, logsDir string,
 	}
 	_ = os.MkdirAll(logsDir, 0o755)
 	return &Supervisor{
-		hub:        hub,
-		registry:   registry,
-		logsDir:    logsDir,
-		runTimeout: runTimeout,
-		queues:     make(map[string]chan dispatchJob),
-		activeRuns: make(map[string]context.CancelFunc),
+		hub:            hub,
+		registry:       registry,
+		logsDir:        logsDir,
+		runTimeout:     runTimeout,
+		retentionDays:  14,
+		maxRunsPerTeam: 200,
+		queues:         make(map[string]chan dispatchJob),
+		activeRuns:     make(map[string]context.CancelFunc),
 	}
+}
+
+func (s *Supervisor) SetRetentionPolicy(days, maxPerTeam int) {
+	s.mu.Lock()
+	if days >= 0 {
+		s.retentionDays = days
+	}
+	if maxPerTeam >= 0 {
+		s.maxRunsPerTeam = maxPerTeam
+	}
+	s.mu.Unlock()
 }
 
 func (s *Supervisor) Registry() *runtime.Registry {
@@ -102,6 +117,44 @@ func (s *Supervisor) Start(parentCtx context.Context) {
 			}
 		}
 	}()
+
+	s.wg.Add(1)
+	go func() {
+		defer s.wg.Done()
+		s.pruneRuns(ctx)
+		ticker := time.NewTicker(6 * time.Hour)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-ticker.C:
+				s.pruneRuns(ctx)
+			}
+		}
+	}()
+}
+
+func (s *Supervisor) pruneRuns(ctx context.Context) {
+	s.mu.RLock()
+	days := s.retentionDays
+	maxPerTeam := s.maxRunsPerTeam
+	s.mu.RUnlock()
+	if days <= 0 && maxPerTeam <= 0 {
+		return
+	}
+	var olderThan time.Time
+	if days > 0 {
+		olderThan = time.Now().UTC().AddDate(0, 0, -days)
+	}
+	deleted, err := s.hub.PruneAgentRuns(ctx, olderThan, maxPerTeam)
+	if err != nil {
+		log.Printf("[dispatcher] prune agent runs failed: %v", err)
+		return
+	}
+	if deleted > 0 {
+		log.Printf("[dispatcher] pruned %d expired agent runs", deleted)
+	}
 }
 
 func (s *Supervisor) Stop() {
@@ -227,14 +280,13 @@ func (s *Supervisor) ReadRunLogBundle(ctx context.Context, actor domain.Actor, t
 	if run.LogPath == "" {
 		return "", nil, nil
 	}
-	data, err := os.ReadFile(run.LogPath)
+	rawText, entries, err := readRunLogFile(run.LogPath)
 	if err != nil {
 		if os.IsNotExist(err) {
 			return "", nil, nil
 		}
 		return "", nil, err
 	}
-	entries := readRunLogEntries(run.LogPath, data)
 	for i := range entries {
 		if entries[i].RunID == "" {
 			entries[i].RunID = run.ID
@@ -258,9 +310,13 @@ func (s *Supervisor) ReadRunLogBundle(ctx context.Context, actor domain.Actor, t
 		}
 	}
 	if run.Status == domain.RunStatusRunning {
-		return string(data), entries, nil
+		return rawText, entries, nil
 	}
-	return string(data), compactRunLogEntries(entries), nil
+	compacted := compactRunLogEntries(entries)
+	if strings.HasSuffix(run.LogPath, ".jsonl") || strings.HasSuffix(run.LogPath, ".jsonl.gz") {
+		rawText = formatRunLogEntries(compacted)
+	}
+	return rawText, compacted, nil
 }
 
 func readRunLogEntries(logPath string, raw []byte) []domain.RunLogChunk {
@@ -402,7 +458,7 @@ func (s *Supervisor) executeItem(
 
 	now := time.Now().UTC()
 	runID := "run_" + shortUUID()
-	logPath := filepath.Join(s.logsDir, runID+".log")
+	logPath := filepath.Join(s.logsDir, runID+".jsonl")
 	workspaceDir := agent.WorkingDir
 
 	// Optional Git Worktree isolation for parallel local agents sharing a repo.
@@ -479,9 +535,18 @@ func (s *Supervisor) executeItem(
 	s.hub.ConnectAgentStream(context.Background(), agentActor)
 	defer s.hub.DisconnectAgentStream(agentActor, "local_run_finished")
 
-	logFile, _ := os.OpenFile(logPath, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600)
-	entriesFile, _ := os.OpenFile(runLogEntriesPath(logPath), os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600)
+	entriesFile, _ := os.OpenFile(logPath, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600)
 	var logMu sync.Mutex
+	closeEntriesFile := func() {
+		logMu.Lock()
+		if entriesFile != nil {
+			_ = entriesFile.Close()
+			entriesFile = nil
+		}
+		logMu.Unlock()
+	}
+	defer closeEntriesFile()
+
 	writeLog := func(chunk runtime.LogChunk) {
 		kind := domain.NormalizeRunLogKind(chunk.Stream, chunk.Kind)
 		entry := domain.RunLogChunk{
@@ -495,11 +560,8 @@ func (s *Supervisor) executeItem(
 			Timestamp: chunk.Timestamp,
 		}
 		logMu.Lock()
-		if logFile != nil {
-			_, _ = fmt.Fprint(logFile, formatRunLogLine(kind, chunk.Stream, chunk.Text, chunk.Meta, chunk.Timestamp))
-		}
 		if entriesFile != nil {
-			if raw, err := json.Marshal(entry); err == nil {
+			if raw, err := marshalStoredRunLogEntry(entry); err == nil {
 				_, _ = entriesFile.Write(append(raw, '\n'))
 			}
 		}
@@ -509,12 +571,6 @@ func (s *Supervisor) executeItem(
 			TeamID:  agent.TeamID,
 			Payload: entry,
 		})
-	}
-	if logFile != nil {
-		defer logFile.Close()
-	}
-	if entriesFile != nil {
-		defer entriesFile.Close()
 	}
 
 	serverURL := s.ServerURL()
@@ -607,6 +663,11 @@ func (s *Supervisor) executeItem(
 			Text:      "Execution error: " + runErr.Error(),
 			Timestamp: finishedAt,
 		})
+	}
+
+	closeEntriesFile()
+	if gzPath, err := finalizeRunLogFile(logPath); err == nil && gzPath != "" {
+		run.LogPath = gzPath
 	}
 
 	_ = s.hub.Store().UpdateAgentRun(context.Background(), run)

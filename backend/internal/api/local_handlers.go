@@ -71,6 +71,20 @@ func (s *Server) handleDeleteAgentRun(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{"ok": true, "run_id": runID})
 }
 
+func (s *Server) handleClearAgentRuns(c *gin.Context) {
+	actor := actorFromGin(c)
+	teamID := c.Param("teamID")
+	agentID := c.Query("agent_id")
+	status := c.Query("status")
+
+	deleted, err := s.hub.ClearAgentRuns(c.Request.Context(), actor, teamID, agentID, status)
+	if err != nil {
+		writeServiceError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"ok": true, "deleted": deleted})
+}
+
 func (s *Server) handleGetAgentRunLogs(c *gin.Context) {
 	if s.supervisor == nil {
 		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "local dispatcher is not enabled"})

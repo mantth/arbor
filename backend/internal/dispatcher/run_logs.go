@@ -1,8 +1,11 @@
 package dispatcher
 
 import (
+	"compress/gzip"
 	"encoding/json"
 	"fmt"
+	"io"
+	"os"
 	"path/filepath"
 	"regexp"
 	"strings"
@@ -22,16 +25,145 @@ var runLogToolStatuses = map[string]bool{
 	"cancelled":   true,
 }
 
-// runLogEntriesPath returns the structured JSONL sidecar next to a run's raw log.
+// storedRunLogEntry is the compact on-disk representation of a RunLogChunk.
+// Per-run fields (run_id, agent_id, agent_name) are omitted on disk and
+// restored from the AgentRun record when read.
+type storedRunLogEntry struct {
+	Stream    string         `json:"stream"`
+	Kind      string         `json:"kind,omitempty"`
+	Text      string         `json:"text"`
+	Meta      map[string]any `json:"meta,omitempty"`
+	Timestamp time.Time      `json:"timestamp"`
+}
+
+func marshalStoredRunLogEntry(entry domain.RunLogChunk) ([]byte, error) {
+	return json.Marshal(storedRunLogEntry{
+		Stream:    entry.Stream,
+		Kind:      entry.Kind,
+		Text:      entry.Text,
+		Meta:      entry.Meta,
+		Timestamp: entry.Timestamp,
+	})
+}
+
+// runLogEntriesPath returns the structured JSONL sidecar next to a legacy .log file.
 func runLogEntriesPath(logPath string) string {
 	if strings.TrimSpace(logPath) == "" {
 		return ""
+	}
+	if strings.HasSuffix(logPath, ".jsonl.gz") {
+		return logPath
+	}
+	if strings.HasSuffix(logPath, ".jsonl") {
+		return logPath
 	}
 	ext := filepath.Ext(logPath)
 	if ext == "" {
 		return logPath + ".jsonl"
 	}
 	return strings.TrimSuffix(logPath, ext) + ".jsonl"
+}
+
+// formatRunLogEntries renders structured entries into the plain-text log view.
+func formatRunLogEntries(entries []domain.RunLogChunk) string {
+	if len(entries) == 0 {
+		return ""
+	}
+	var b strings.Builder
+	for _, entry := range entries {
+		b.WriteString(formatRunLogLine(entry.Kind, entry.Stream, entry.Text, entry.Meta, entry.Timestamp))
+	}
+	return b.String()
+}
+
+// finalizeRunLogFile compacts a completed run's JSONL log and compresses it into
+// a single .jsonl.gz file, removing the temporary uncompressed .jsonl file.
+func finalizeRunLogFile(jsonlPath string) (string, error) {
+	raw, err := os.ReadFile(jsonlPath)
+	if err != nil {
+		return "", err
+	}
+	compacted := compactRunLogEntries(parseStructuredRunLogEntries(string(raw)))
+
+	gzPath := jsonlPath + ".gz"
+	tmpPath := gzPath + ".tmp"
+	f, err := os.OpenFile(tmpPath, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600)
+	if err != nil {
+		return "", err
+	}
+	gw, err := gzip.NewWriterLevel(f, gzip.BestCompression)
+	if err != nil {
+		_ = f.Close()
+		_ = os.Remove(tmpPath)
+		return "", err
+	}
+	for _, entry := range compacted {
+		line, marshalErr := marshalStoredRunLogEntry(entry)
+		if marshalErr != nil {
+			continue
+		}
+		if _, writeErr := gw.Write(append(line, '\n')); writeErr != nil {
+			_ = gw.Close()
+			_ = f.Close()
+			_ = os.Remove(tmpPath)
+			return "", writeErr
+		}
+	}
+	if err := gw.Close(); err != nil {
+		_ = f.Close()
+		_ = os.Remove(tmpPath)
+		return "", err
+	}
+	if err := f.Close(); err != nil {
+		_ = os.Remove(tmpPath)
+		return "", err
+	}
+	if err := os.Rename(tmpPath, gzPath); err != nil {
+		_ = os.Remove(tmpPath)
+		return "", err
+	}
+	_ = os.Remove(jsonlPath)
+	return gzPath, nil
+}
+
+// readRunLogFile reads a run's log from .jsonl.gz, .jsonl, or legacy .log files.
+func readRunLogFile(logPath string) (string, []domain.RunLogChunk, error) {
+	switch {
+	case strings.HasSuffix(logPath, ".jsonl.gz"):
+		f, err := os.Open(logPath)
+		if err != nil {
+			return "", nil, err
+		}
+		defer f.Close()
+		gr, err := gzip.NewReader(f)
+		if err != nil {
+			return "", nil, err
+		}
+		defer gr.Close()
+		data, err := io.ReadAll(gr)
+		if err != nil {
+			return "", nil, err
+		}
+		entries := parseStructuredRunLogEntries(string(data))
+		return formatRunLogEntries(entries), entries, nil
+
+	case strings.HasSuffix(logPath, ".jsonl"):
+		data, err := os.ReadFile(logPath)
+		if err != nil {
+			return "", nil, err
+		}
+		entries := parseStructuredRunLogEntries(string(data))
+		return formatRunLogEntries(entries), entries, nil
+
+	default:
+		// Legacy .log file (optionally paired with a .jsonl sidecar).
+		data, err := os.ReadFile(logPath)
+		if err != nil {
+			return "", nil, err
+		}
+		entries := readRunLogEntries(logPath, data)
+		return string(data), entries, nil
+	}
 }
 
 // formatRunLogLine renders the human-readable raw log format while preserving

@@ -364,6 +364,38 @@ export function AgentRunsPanel({
     }
   };
 
+  const clearableCount = useMemo(
+    () => filteredRuns.filter((r) => r.status !== 'running').length,
+    [filteredRuns],
+  );
+
+  const handleClearHistory = async () => {
+    if (clearableCount === 0 || busyId === '__clear__') return;
+    const confirmed = await confirmDialog({
+      title: t('runClearHistory'),
+      description: t('runClearHistoryConfirm'),
+      confirmLabel: t('dialogDelete'),
+      tone: 'danger',
+    });
+    if (!confirmed) return;
+    setBusyId('__clear__');
+    setError('');
+    try {
+      await api.clearAgentRuns(team.id, {
+        agent_id: filterAgentId !== 'all' ? filterAgentId : undefined,
+      });
+      if (selectedRun && selectedRun.status !== 'running') {
+        setSelectedRunId('');
+        setMobileLogOpen(false);
+      }
+      onRefresh();
+    } catch (err) {
+      setError((err as Error).message);
+    } finally {
+      setBusyId(null);
+    }
+  };
+
   const handleDispatch = async (agentId: string) => {
     setBusyId(agentId);
     setError('');
@@ -444,6 +476,16 @@ export function AgentRunsPanel({
             ariaLabel={isZh ? '按成员筛选运行记录' : 'Filter runs by member'}
             className="rounded-xl border border-transparent bg-slate-50 px-3 py-1.5 text-xs text-slate-700 dark:border-transparent dark:bg-slate-800 dark:text-slate-200"
           />
+
+          <button
+            type="button"
+            disabled={clearableCount === 0 || busyId === '__clear__'}
+            onClick={handleClearHistory}
+            className="inline-flex items-center gap-1.5 rounded-xl border border-transparent bg-white px-3 py-1.5 text-xs font-medium text-rose-600 hover:bg-rose-50 disabled:cursor-not-allowed disabled:opacity-40 dark:border-transparent dark:bg-slate-800 dark:text-rose-400 dark:hover:bg-rose-950/40"
+          >
+            <Trash2 className="h-3.5 w-3.5" />
+            {t('runClearHistory')}
+          </button>
 
           <button
             onClick={onRefresh}

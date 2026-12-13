@@ -2,6 +2,8 @@ package dispatcher
 
 import (
 	"encoding/json"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -124,5 +126,58 @@ func TestCompactRunLogEntries(t *testing.T) {
 	}
 	if compacted[3].Text != "line one" || compacted[4].Text != "line two" {
 		t.Fatalf("expected non-delta messages to stay separate, got %+v", compacted[3:])
+	}
+}
+
+func TestFinalizeAndReadRunLogFile(t *testing.T) {
+	dir := t.TempDir()
+	jsonlPath := filepath.Join(dir, "run_compact.jsonl")
+	ts := time.Date(2026, 12, 13, 10, 0, 0, 0, time.UTC)
+
+	f, err := os.OpenFile(jsonlPath, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600)
+	if err != nil {
+		t.Fatalf("open jsonl: %v", err)
+	}
+	chunks := []domain.RunLogChunk{
+		{RunID: "run_compact", AgentID: "agt_1", AgentName: "dev", Stream: "stdout", Kind: domain.RunLogKindThought, Text: "step ", Meta: map[string]any{"delta": true}, Timestamp: ts},
+		{RunID: "run_compact", AgentID: "agt_1", AgentName: "dev", Stream: "stdout", Kind: domain.RunLogKindThought, Text: "one", Meta: map[string]any{"delta": true}, Timestamp: ts},
+		{RunID: "run_compact", AgentID: "agt_1", AgentName: "dev", Stream: "stdout", Kind: domain.RunLogKindMessage, Text: "hello ", Meta: map[string]any{"delta": true}, Timestamp: ts},
+		{RunID: "run_compact", AgentID: "agt_1", AgentName: "dev", Stream: "stdout", Kind: domain.RunLogKindMessage, Text: "world", Meta: map[string]any{"delta": true}, Timestamp: ts},
+	}
+	for _, c := range chunks {
+		raw, err := marshalStoredRunLogEntry(c)
+		if err != nil {
+			t.Fatalf("marshal: %v", err)
+		}
+		if strings.Contains(string(raw), "run_compact") || strings.Contains(string(raw), "agt_1") {
+			t.Fatalf("expected redundant per-run fields to be omitted on disk: %s", string(raw))
+		}
+		_, _ = f.Write(append(raw, '\n'))
+	}
+	_ = f.Close()
+
+	gzPath, err := finalizeRunLogFile(jsonlPath)
+	if err != nil {
+		t.Fatalf("finalizeRunLogFile: %v", err)
+	}
+	if gzPath != jsonlPath+".gz" {
+		t.Fatalf("expected gz path %q, got %q", jsonlPath+".gz", gzPath)
+	}
+	if _, err := os.Stat(jsonlPath); !os.IsNotExist(err) {
+		t.Fatalf("expected raw jsonl to be removed after gzip, got err=%v", err)
+	}
+
+	rawText, entries, err := readRunLogFile(gzPath)
+	if err != nil {
+		t.Fatalf("readRunLogFile: %v", err)
+	}
+	if len(entries) != 2 {
+		t.Fatalf("expected 2 compacted entries, got %d: %+v", len(entries), entries)
+	}
+	if entries[0].Text != "step one" || entries[1].Text != "hello world" {
+		t.Fatalf("unexpected compacted entries: %+v", entries)
+	}
+	if !strings.Contains(rawText, "[thought] step one") || !strings.Contains(rawText, "hello world") {
+		t.Fatalf("expected rendered raw log text, got:\n%s", rawText)
 	}
 }

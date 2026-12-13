@@ -1705,6 +1705,139 @@ func TestAgentRunsChannelContext(t *testing.T) {
 	}
 }
 
+func TestClearAndPruneAgentRuns(t *testing.T) {
+	ctx := context.Background()
+	hub, cleanup := setupTestHub(t, filepath.Join(t.TempDir(), "prune-clear-runs.db"))
+	defer cleanup()
+
+	team, err := hub.CreateTeam(ctx, humanActor(), service.CreateTeamInput{Name: "RetentionTeam"})
+	if err != nil {
+		t.Fatalf("create team: %v", err)
+	}
+	alice, _ := hub.CreateAgent(ctx, humanActor(), team.ID, service.CreateAgentInput{
+		Name:         "alice",
+		Role:         domain.RoleDeveloper,
+		ApprovalMode: domain.ApprovalModeAuto,
+	})
+	bob, _ := hub.CreateAgent(ctx, humanActor(), team.ID, service.CreateAgentInput{
+		Name:         "bob",
+		Role:         domain.RoleReviewer,
+		ApprovalMode: domain.ApprovalModeAuto,
+	})
+
+	logDir := t.TempDir()
+	now := time.Now().UTC()
+
+	writeFile := func(name string) string {
+		p := filepath.Join(logDir, name)
+		if err := os.WriteFile(p, []byte("x"), 0o600); err != nil {
+			t.Fatalf("write %s: %v", name, err)
+		}
+		return p
+	}
+
+	// 1. Expired legacy run (.log + .jsonl)
+	oldLog := writeFile("run_old.log")
+	oldJSONL := writeFile("run_old.jsonl")
+	_ = hub.Store().CreateAgentRun(ctx, &domain.AgentRun{
+		ID:          "run_old",
+		TeamID:      team.ID,
+		AgentID:     alice.ID,
+		RuntimeType: domain.RuntimeCustomCmd,
+		Status:      domain.RunStatusSucceeded,
+		LogPath:     oldLog,
+		CreatedAt:   now.AddDate(0, 0, -20),
+	})
+
+	// 2. Three recent completed runs (.jsonl.gz)
+	gz1 := writeFile("run_r1.jsonl.gz")
+	gz2 := writeFile("run_r2.jsonl.gz")
+	gz3 := writeFile("run_r3.jsonl.gz")
+	_ = hub.Store().CreateAgentRun(ctx, &domain.AgentRun{
+		ID:          "run_r1",
+		TeamID:      team.ID,
+		AgentID:     alice.ID,
+		RuntimeType: domain.RuntimeCustomCmd,
+		Status:      domain.RunStatusSucceeded,
+		LogPath:     gz1,
+		CreatedAt:   now.Add(-3 * time.Minute),
+	})
+	_ = hub.Store().CreateAgentRun(ctx, &domain.AgentRun{
+		ID:          "run_r2",
+		TeamID:      team.ID,
+		AgentID:     alice.ID,
+		RuntimeType: domain.RuntimeCustomCmd,
+		Status:      domain.RunStatusFailed,
+		LogPath:     gz2,
+		CreatedAt:   now.Add(-2 * time.Minute),
+	})
+	_ = hub.Store().CreateAgentRun(ctx, &domain.AgentRun{
+		ID:          "run_r3",
+		TeamID:      team.ID,
+		AgentID:     bob.ID,
+		RuntimeType: domain.RuntimeCustomCmd,
+		Status:      domain.RunStatusSucceeded,
+		LogPath:     gz3,
+		CreatedAt:   now.Add(-1 * time.Minute),
+	})
+
+	// 3. Running run (must never be pruned or cleared)
+	runningLog := writeFile("run_live.jsonl")
+	_ = hub.Store().CreateAgentRun(ctx, &domain.AgentRun{
+		ID:          "run_live",
+		TeamID:      team.ID,
+		AgentID:     alice.ID,
+		RuntimeType: domain.RuntimeCustomCmd,
+		Status:      domain.RunStatusRunning,
+		LogPath:     runningLog,
+		CreatedAt:   now.AddDate(0, 0, -30),
+	})
+
+	// Prune older than 14 days and keep max 2 completed runs per team -> deletes run_old and run_r1.
+	pruned, err := hub.PruneAgentRuns(ctx, now.AddDate(0, 0, -14), 2)
+	if err != nil {
+		t.Fatalf("PruneAgentRuns: %v", err)
+	}
+	if pruned != 2 {
+		t.Fatalf("expected 2 pruned runs, got %d", pruned)
+	}
+	for _, removed := range []string{oldLog, oldJSONL, gz1} {
+		if _, err := os.Stat(removed); !os.IsNotExist(err) {
+			t.Fatalf("expected %s to be deleted, err=%v", removed, err)
+		}
+	}
+	if _, err := os.Stat(runningLog); err != nil {
+		t.Fatalf("expected running log to remain, err=%v", err)
+	}
+
+	// Non-human cannot clear runs.
+	if _, err := hub.ClearAgentRuns(ctx, agentActor(alice), team.ID, "", ""); !errors.Is(err, service.ErrForbidden) {
+		t.Fatalf("expected forbidden for agent clear, got %v", err)
+	}
+
+	// Clear remaining completed runs for alice only -> deletes run_r2, keeps run_r3 (bob) and run_live.
+	cleared, err := hub.ClearAgentRuns(ctx, humanActor(), team.ID, alice.ID, "")
+	if err != nil {
+		t.Fatalf("ClearAgentRuns: %v", err)
+	}
+	if cleared != 1 {
+		t.Fatalf("expected 1 cleared run for alice, got %d", cleared)
+	}
+	if _, err := os.Stat(gz2); !os.IsNotExist(err) {
+		t.Fatalf("expected %s to be deleted", gz2)
+	}
+	if _, err := os.Stat(gz3); err != nil {
+		t.Fatalf("expected bob's log %s to remain", gz3)
+	}
+	remaining, err := hub.ListAgentRuns(ctx, humanActor(), team.ID, "", "", 10, 0)
+	if err != nil {
+		t.Fatalf("ListAgentRuns: %v", err)
+	}
+	if len(remaining) != 2 {
+		t.Fatalf("expected 2 remaining runs (bob + running), got %d: %+v", len(remaining), remaining)
+	}
+}
+
 func TestChatDeliveryPolicies(t *testing.T) {
 	ctx := context.Background()
 	hub, cleanup := setupTestHub(t, filepath.Join(t.TempDir(), "delivery-policies.db"))

@@ -35,6 +35,8 @@ type Options struct {
 	LeaseTimeout          time.Duration
 	OnlineTTL             time.Duration
 	RunTimeout            time.Duration
+	RunRetentionDays      int
+	RunMaxPerTeam         int
 	SeedDemo              bool
 	EnableLocalDispatcher bool
 }
@@ -57,6 +59,8 @@ func OptionsFromEnv() Options {
 		LeaseTimeout:          cfg.LeaseTimeout,
 		OnlineTTL:             cfg.OnlineTTL,
 		RunTimeout:            10 * time.Minute,
+		RunRetentionDays:      cfg.RunRetentionDays,
+		RunMaxPerTeam:         cfg.RunMaxPerTeam,
 		SeedDemo:              os.Getenv("ATEAM_NO_SEED") != "true",
 		EnableLocalDispatcher: os.Getenv("ATEAM_DISABLE_LOCAL_DISPATCHER") != "true",
 	}
@@ -162,6 +166,9 @@ func Start(ctx context.Context, opts Options) (*App, error) {
 
 		reg := runtime.NewRegistry()
 		sup = dispatcher.NewSupervisor(hub, reg, opts.LogsDir, opts.RunTimeout)
+		if opts.RunRetentionDays > 0 || opts.RunMaxPerTeam > 0 {
+			sup.SetRetentionPolicy(opts.RunRetentionDays, opts.RunMaxPerTeam)
+		}
 		sup.SetServerURL(baseURL)
 		apiSrv.SetSupervisor(sup)
 		sup.Start(context.Background())

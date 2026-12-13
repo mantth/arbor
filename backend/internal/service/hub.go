@@ -956,12 +956,7 @@ func (h *Hub) DeleteAgentRun(ctx context.Context, actor domain.Actor, teamID, ru
 	if err := h.store.DeleteAgentRun(ctx, teamID, runID); err != nil {
 		return err
 	}
-	if run.LogPath != "" {
-		_ = os.Remove(run.LogPath)
-		if ext := filepath.Ext(run.LogPath); ext != "" {
-			_ = os.Remove(strings.TrimSuffix(run.LogPath, ext) + ".jsonl")
-		}
-	}
+	removeRunLogFiles(run.LogPath)
 	h.broker.Publish(domain.Event{
 		Type:   "agent.run.deleted",
 		TeamID: teamID,
@@ -971,6 +966,68 @@ func (h *Hub) DeleteAgentRun(ctx context.Context, actor domain.Actor, teamID, ru
 		},
 	})
 	return nil
+}
+
+func (h *Hub) ClearAgentRuns(ctx context.Context, actor domain.Actor, teamID, agentID, status string) (int64, error) {
+	if err := h.AssertTeamAccess(actor, teamID); err != nil {
+		return 0, err
+	}
+	if !actor.IsHuman() {
+		return 0, fmt.Errorf("%w: only human commander can clear runs", ErrForbidden)
+	}
+	logPaths, deleted, err := h.store.ClearAgentRuns(ctx, teamID, agentID, status)
+	if err != nil {
+		return 0, err
+	}
+	for _, lp := range logPaths {
+		removeRunLogFiles(lp)
+	}
+	if deleted > 0 {
+		h.broker.Publish(domain.Event{
+			Type:   "agent.run.deleted",
+			TeamID: teamID,
+			Payload: map[string]any{
+				"cleared":  deleted,
+				"agent_id": agentID,
+				"status":   status,
+			},
+		})
+	}
+	return deleted, nil
+}
+
+func (h *Hub) PruneAgentRuns(ctx context.Context, olderThan time.Time, maxPerTeam int) (int64, error) {
+	logPaths, deleted, err := h.store.PruneAgentRuns(ctx, olderThan, maxPerTeam)
+	if err != nil {
+		return 0, err
+	}
+	for _, lp := range logPaths {
+		removeRunLogFiles(lp)
+	}
+	return deleted, nil
+}
+
+func removeRunLogFiles(logPath string) {
+	if strings.TrimSpace(logPath) == "" {
+		return
+	}
+	_ = os.Remove(logPath)
+	base := logPath
+	switch {
+	case strings.HasSuffix(base, ".jsonl.gz"):
+		base = strings.TrimSuffix(base, ".jsonl.gz")
+	case strings.HasSuffix(base, ".jsonl"):
+		base = strings.TrimSuffix(base, ".jsonl")
+	default:
+		if ext := filepath.Ext(base); ext != "" {
+			base = strings.TrimSuffix(base, ext)
+		}
+	}
+	for _, candidate := range []string{base + ".log", base + ".jsonl", base + ".jsonl.gz"} {
+		if candidate != logPath {
+			_ = os.Remove(candidate)
+		}
+	}
 }
 
 func (h *Hub) GetAgentRun(ctx context.Context, actor domain.Actor, teamID, runID string) (*domain.AgentRun, error) {

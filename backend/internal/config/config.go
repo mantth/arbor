@@ -16,6 +16,8 @@ type Config struct {
 	FrontendDistDir  string
 	LeaseTimeout     time.Duration
 	OnlineTTL        time.Duration
+	RunRetentionDays int
+	RunMaxPerTeam    int
 }
 
 func Load() Config {
@@ -35,17 +37,21 @@ func Load() Config {
 
 	leaseSec := getEnvInt("DELIVERY_LEASE_SECONDS", 300)
 	onlineSec := getEnvInt("AGENT_ONLINE_TTL_SECONDS", 45)
+	runRetentionDays := getEnvNonNegativeInt("ATEAM_RUN_RETENTION_DAYS", 14)
+	runMaxPerTeam := getEnvNonNegativeInt("ATEAM_RUN_MAX_PER_TEAM", 200)
 
 	return Config{
-		Addr:            getEnv("ATEAM_ADDR", ":8080"),
-		DBDriver:        driver,
-		DatabaseURL:     dbURL,
-		RedisURL:        getEnv("REDIS_URL", ""),
-		StorageDir:      getEnv("ATEAM_STORAGE_DIR", "./data/files"),
-		AdminToken:      getEnv("ATEAM_ADMIN_TOKEN", "ateam-commander-dev"),
-		FrontendDistDir: getEnv("ATEAM_FRONTEND_DIST", "../frontend/dist"),
-		LeaseTimeout:    time.Duration(leaseSec) * time.Second,
-		OnlineTTL:       time.Duration(onlineSec) * time.Second,
+		Addr:             getEnv("ATEAM_ADDR", ":8080"),
+		DBDriver:         driver,
+		DatabaseURL:      dbURL,
+		RedisURL:         getEnv("REDIS_URL", ""),
+		StorageDir:       getEnv("ATEAM_STORAGE_DIR", "./data/files"),
+		AdminToken:       getEnv("ATEAM_ADMIN_TOKEN", "ateam-commander-dev"),
+		FrontendDistDir:  getEnv("ATEAM_FRONTEND_DIST", "../frontend/dist"),
+		LeaseTimeout:     time.Duration(leaseSec) * time.Second,
+		OnlineTTL:        time.Duration(onlineSec) * time.Second,
+		RunRetentionDays: runRetentionDays,
+		RunMaxPerTeam:    runMaxPerTeam,
 	}
 }
 
@@ -59,6 +65,15 @@ func getEnv(key, fallback string) string {
 func getEnvInt(key string, fallback int) int {
 	if v := os.Getenv(key); v != "" {
 		if n, err := strconv.Atoi(v); err == nil && n > 0 {
+			return n
+		}
+	}
+	return fallback
+}
+
+func getEnvNonNegativeInt(key string, fallback int) int {
+	if v := os.Getenv(key); v != "" {
+		if n, err := strconv.Atoi(v); err == nil && n >= 0 {
 			return n
 		}
 	}
