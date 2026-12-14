@@ -736,6 +736,8 @@ func (s *Store) CreateMessageWithDeliveries(
 			TeamID:             msg.TeamID,
 			Seq:                msg.Seq,
 			GroupID:            msg.GroupID,
+			GroupSessionID:     msg.GroupSessionID,
+			DMSessionID:        msg.DMSessionID,
 			Project:            msg.Project,
 			SenderType:         msg.SenderType,
 			SenderID:           msg.SenderID,
@@ -828,20 +830,22 @@ func (s *Store) GetMessage(ctx context.Context, teamID, messageID string) (*doma
 }
 
 type MessageFilter struct {
-	TeamID        string
-	GroupID       string
-	GeneralOnly   bool
-	Project       string
-	Query         string
-	Kind          string
-	Sender        string
-	SinceSeq      int64
-	BeforeSeq     int64
-	Limit         int
-	ParentID      string
-	ViewerAgentID string // when non-empty, pre-filters private DMs at SQL level for pagination accuracy
-	ViewerRole    string
-	ViewerProject string // when non-empty, hides team/role broadcasts from other projects
+	TeamID         string
+	GroupID        string
+	GroupSessionID string
+	DMSessionID    string
+	GeneralOnly    bool
+	Project        string
+	Query          string
+	Kind           string
+	Sender         string
+	SinceSeq       int64
+	BeforeSeq      int64
+	Limit          int
+	ParentID       string
+	ViewerAgentID  string // when non-empty, pre-filters private DMs at SQL level for pagination accuracy
+	ViewerRole     string
+	ViewerProject  string // when non-empty, hides team/role broadcasts from other projects
 }
 
 func (s *Store) ListMessages(ctx context.Context, f MessageFilter) ([]domain.Message, error) {
@@ -854,6 +858,12 @@ func (s *Store) ListMessages(ctx context.Context, f MessageFilter) ([]domain.Mes
 		q = q.Where("group_id = ?", groupID)
 	} else if f.GeneralOnly {
 		q = q.Where("group_id = ''")
+	}
+	if groupSessionID := strings.TrimSpace(f.GroupSessionID); groupSessionID != "" {
+		q = q.Where("group_session_id = ?", groupSessionID)
+	}
+	if dmSessionID := strings.TrimSpace(f.DMSessionID); dmSessionID != "" {
+		q = q.Where("dm_session_id = ?", dmSessionID)
 	}
 	if proj := strings.TrimSpace(f.Project); proj != "" {
 		q = q.Where("project = ?", proj)
@@ -1619,16 +1629,18 @@ func (s *Store) enrichAgentRunsChannel(ctx context.Context, teamID string, runs 
 		return
 	}
 	type msgChannelRow struct {
-		ID         string
-		GroupID    string
-		Project    string
-		SenderType string
-		TargetType string
+		ID             string
+		GroupID        string
+		GroupSessionID string
+		DMSessionID    string
+		Project        string
+		SenderType     string
+		TargetType     string
 	}
 	var rows []msgChannelRow
 	if err := s.db.WithContext(ctx).
 		Model(&MessageModel{}).
-		Select("id, group_id, project, sender_type, target_type").
+		Select("id, group_id, group_session_id, dm_session_id, project, sender_type, target_type").
 		Where("team_id = ? AND id IN ?", teamID, msgIDs).
 		Find(&rows).Error; err != nil {
 		return
@@ -1645,6 +1657,12 @@ func (s *Store) enrichAgentRunsChannel(ctx context.Context, teamID string, runs 
 				row.SenderType,
 				row.TargetType,
 			)
+			if runs[i].ChannelType == domain.RunChannelDM {
+				runs[i].DMSessionID = row.DMSessionID
+			}
+			if runs[i].ChannelType == domain.RunChannelGroup {
+				runs[i].GroupSessionID = row.GroupSessionID
+			}
 		}
 	}
 }
@@ -1774,3 +1792,325 @@ func (s *Store) PruneAgentRuns(ctx context.Context, olderThan time.Time, maxPerT
 	}
 	return logPaths, res.RowsAffected, nil
 }
+
+// ---------- DM Sessions ----------
+
+func (s *Store) CreateDMSession(ctx context.Context, sess *domain.DMSession) error {
+	m := DMSessionModel{
+		ID:               sess.ID,
+		TeamID:           sess.TeamID,
+		AgentID:          sess.AgentID,
+		Title:            sess.Title,
+		RuntimeSessionID: sess.RuntimeSessionID,
+		CreatedAt:        sess.CreatedAt.UTC(),
+		UpdatedAt:        sess.UpdatedAt.UTC(),
+	}
+	return s.db.WithContext(ctx).Create(&m).Error
+}
+
+func (s *Store) GetDMSession(ctx context.Context, teamID, sessionID string) (*domain.DMSession, error) {
+	var m DMSessionModel
+	if err := s.db.WithContext(ctx).
+		Where("team_id = ? AND id = ?", teamID, sessionID).
+		First(&m).Error; err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return nil, ErrNotFound
+		}
+		return nil, err
+	}
+	out := m.toDomain()
+	return &out, nil
+}
+
+func (s *Store) ListDMSessions(ctx context.Context, teamID, agentID string) ([]domain.DMSession, error) {
+	q := s.db.WithContext(ctx).Where("team_id = ?", teamID)
+	if strings.TrimSpace(agentID) != "" {
+		q = q.Where("agent_id = ?", strings.TrimSpace(agentID))
+	}
+	var models []DMSessionModel
+	if err := q.Order("created_at ASC, id ASC").Find(&models).Error; err != nil {
+		return nil, err
+	}
+	out := make([]domain.DMSession, 0, len(models))
+	for _, m := range models {
+		out = append(out, m.toDomain())
+	}
+	return out, nil
+}
+
+func (s *Store) GetLatestDMSession(ctx context.Context, teamID, agentID string) (*domain.DMSession, error) {
+	var m DMSessionModel
+	if err := s.db.WithContext(ctx).
+		Where("team_id = ? AND agent_id = ?", teamID, agentID).
+		Order("updated_at DESC, created_at DESC, id DESC").
+		First(&m).Error; err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return nil, ErrNotFound
+		}
+		return nil, err
+	}
+	out := m.toDomain()
+	return &out, nil
+}
+
+func (s *Store) UpdateDMSessionTitle(ctx context.Context, teamID, sessionID, title string) (*domain.DMSession, error) {
+	now := time.Now().UTC()
+	res := s.db.WithContext(ctx).Model(&DMSessionModel{}).
+		Where("team_id = ? AND id = ?", teamID, sessionID).
+		Updates(map[string]any{
+			"title":      title,
+			"updated_at": now,
+		})
+	if res.Error != nil {
+		return nil, res.Error
+	}
+	if res.RowsAffected == 0 {
+		return nil, ErrNotFound
+	}
+	return s.GetDMSession(ctx, teamID, sessionID)
+}
+
+func (s *Store) UpdateDMSessionRuntimeSessionID(ctx context.Context, teamID, sessionID, runtimeSessionID string) error {
+	return s.db.WithContext(ctx).Model(&DMSessionModel{}).
+		Where("team_id = ? AND id = ?", teamID, sessionID).
+		Updates(map[string]any{
+			"runtime_session_id": runtimeSessionID,
+			"updated_at":         time.Now().UTC(),
+		}).Error
+}
+
+func (s *Store) TouchDMSession(ctx context.Context, teamID, sessionID string) error {
+	return s.db.WithContext(ctx).Model(&DMSessionModel{}).
+		Where("team_id = ? AND id = ?", teamID, sessionID).
+		Update("updated_at", time.Now().UTC()).Error
+}
+
+func (s *Store) DeleteDMSession(ctx context.Context, teamID, sessionID string) error {
+	res := s.db.WithContext(ctx).
+		Where("team_id = ? AND id = ?", teamID, sessionID).
+		Delete(&DMSessionModel{})
+	if res.Error != nil {
+		return res.Error
+	}
+	if res.RowsAffected == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
+
+// BackfillLegacyDMMessages attaches existing untagged human<->agent DM messages
+// for an agent to the initial DM session so legacy history stays intact when
+// multiple DM sessions are used.
+func (s *Store) BackfillLegacyDMMessages(ctx context.Context, teamID, agentID, dmSessionID string) error {
+	singleTargetJSON, err := json.Marshal([]string{agentID})
+	if err != nil {
+		return err
+	}
+	return s.db.WithContext(ctx).Model(&MessageModel{}).
+		Where(
+			"team_id = ? AND group_id = '' AND dm_session_id = '' AND ((sender_type = ? AND target_type = ? AND target_agent_ids_json = ?) OR (sender_type = ? AND sender_id = ? AND target_type = ?))",
+			teamID,
+			domain.ActorHuman, domain.TargetAgent, string(singleTargetJSON),
+			domain.ActorAgent, agentID, domain.TargetHuman,
+		).
+		Update("dm_session_id", dmSessionID).Error
+}
+
+// ---------- Group Sessions ----------
+
+func (s *Store) CreateGroupSession(ctx context.Context, sess *domain.GroupSession) error {
+	m := GroupSessionModel{
+		ID:        sess.ID,
+		TeamID:    sess.TeamID,
+		GroupID:   sess.GroupID,
+		Title:     sess.Title,
+		CreatedAt: sess.CreatedAt.UTC(),
+		UpdatedAt: sess.UpdatedAt.UTC(),
+	}
+	return s.db.WithContext(ctx).Create(&m).Error
+}
+
+func (s *Store) GetGroupSession(ctx context.Context, teamID, sessionID string) (*domain.GroupSession, error) {
+	var m GroupSessionModel
+	if err := s.db.WithContext(ctx).
+		Where("team_id = ? AND id = ?", teamID, sessionID).
+		First(&m).Error; err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return nil, ErrNotFound
+		}
+		return nil, err
+	}
+	out := m.toDomain()
+	sessions := []domain.GroupSession{out}
+	s.hydrateGroupSessionsAgents(ctx, teamID, sessions)
+	return &sessions[0], nil
+}
+
+func (s *Store) ListGroupSessions(ctx context.Context, teamID, groupID string) ([]domain.GroupSession, error) {
+	q := s.db.WithContext(ctx).Where("team_id = ?", teamID)
+	if strings.TrimSpace(groupID) != "" {
+		q = q.Where("group_id = ?", strings.TrimSpace(groupID))
+	}
+	var models []GroupSessionModel
+	if err := q.Order("created_at ASC, id ASC").Find(&models).Error; err != nil {
+		return nil, err
+	}
+	out := make([]domain.GroupSession, 0, len(models))
+	for _, m := range models {
+		out = append(out, m.toDomain())
+	}
+	s.hydrateGroupSessionsAgents(ctx, teamID, out)
+	return out, nil
+}
+
+func (s *Store) hydrateGroupSessionsAgents(ctx context.Context, teamID string, sessions []domain.GroupSession) {
+	if len(sessions) == 0 {
+		return
+	}
+	ids := make([]string, 0, len(sessions))
+	for _, sess := range sessions {
+		ids = append(ids, sess.ID)
+	}
+	var rows []GroupSessionAgentModel
+	if err := s.db.WithContext(ctx).
+		Where("team_id = ? AND group_session_id IN ?", teamID, ids).
+		Find(&rows).Error; err != nil {
+		return
+	}
+	bySession := make(map[string]map[string]string, len(sessions))
+	for _, row := range rows {
+		if strings.TrimSpace(row.RuntimeSessionID) == "" {
+			continue
+		}
+		m := bySession[row.GroupSessionID]
+		if m == nil {
+			m = make(map[string]string)
+			bySession[row.GroupSessionID] = m
+		}
+		m[row.AgentID] = row.RuntimeSessionID
+	}
+	for i := range sessions {
+		if m := bySession[sessions[i].ID]; len(m) > 0 {
+			sessions[i].AgentSessions = m
+		}
+	}
+}
+
+func (s *Store) GetLatestGroupSession(ctx context.Context, teamID, groupID string) (*domain.GroupSession, error) {
+	var m GroupSessionModel
+	if err := s.db.WithContext(ctx).
+		Where("team_id = ? AND group_id = ?", teamID, groupID).
+		Order("updated_at DESC, created_at DESC, id DESC").
+		First(&m).Error; err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return nil, ErrNotFound
+		}
+		return nil, err
+	}
+	out := m.toDomain()
+	return &out, nil
+}
+
+func (s *Store) UpdateGroupSessionTitle(ctx context.Context, teamID, sessionID, title string) (*domain.GroupSession, error) {
+	now := time.Now().UTC()
+	res := s.db.WithContext(ctx).Model(&GroupSessionModel{}).
+		Where("team_id = ? AND id = ?", teamID, sessionID).
+		Updates(map[string]any{
+			"title":      title,
+			"updated_at": now,
+		})
+	if res.Error != nil {
+		return nil, res.Error
+	}
+	if res.RowsAffected == 0 {
+		return nil, ErrNotFound
+	}
+	return s.GetGroupSession(ctx, teamID, sessionID)
+}
+
+func (s *Store) TouchGroupSession(ctx context.Context, teamID, sessionID string) error {
+	return s.db.WithContext(ctx).Model(&GroupSessionModel{}).
+		Where("team_id = ? AND id = ?", teamID, sessionID).
+		Update("updated_at", time.Now().UTC()).Error
+}
+
+func (s *Store) DeleteGroupSession(ctx context.Context, teamID, sessionID string) error {
+	res := s.db.WithContext(ctx).
+		Where("team_id = ? AND id = ?", teamID, sessionID).
+		Delete(&GroupSessionModel{})
+	if res.Error != nil {
+		return res.Error
+	}
+	if res.RowsAffected == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
+
+func (s *Store) GetGroupSessionAgentRuntimeID(ctx context.Context, teamID, groupSessionID, agentID string) (string, error) {
+	var m GroupSessionAgentModel
+	if err := s.db.WithContext(ctx).
+		Where("team_id = ? AND group_session_id = ? AND agent_id = ?", teamID, groupSessionID, agentID).
+		First(&m).Error; err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return "", nil
+		}
+		return "", err
+	}
+	return m.RuntimeSessionID, nil
+}
+
+func (s *Store) UpsertGroupSessionAgentRuntimeID(ctx context.Context, teamID, groupID, groupSessionID, agentID, runtimeSessionID string) error {
+	now := time.Now().UTC()
+	res := s.db.WithContext(ctx).Model(&GroupSessionAgentModel{}).
+		Where("team_id = ? AND group_session_id = ? AND agent_id = ?", teamID, groupSessionID, agentID).
+		Updates(map[string]any{
+			"runtime_session_id": runtimeSessionID,
+			"updated_at":         now,
+		})
+	if res.Error != nil {
+		return res.Error
+	}
+	if res.RowsAffected > 0 {
+		return nil
+	}
+	return s.db.WithContext(ctx).Create(&GroupSessionAgentModel{
+		GroupSessionID:   groupSessionID,
+		AgentID:          agentID,
+		TeamID:           teamID,
+		GroupID:          groupID,
+		RuntimeSessionID: runtimeSessionID,
+		UpdatedAt:        now,
+	}).Error
+}
+
+func (s *Store) DeleteGroupSessionAgentRuntimeID(ctx context.Context, teamID, groupSessionID, agentID string) error {
+	return s.db.WithContext(ctx).
+		Where("team_id = ? AND group_session_id = ? AND agent_id = ?", teamID, groupSessionID, agentID).
+		Delete(&GroupSessionAgentModel{}).Error
+}
+
+func (s *Store) ListGroupSessionAgentIDs(ctx context.Context, teamID, groupSessionID string) ([]string, error) {
+	var rows []GroupSessionAgentModel
+	if err := s.db.WithContext(ctx).
+		Select("agent_id").
+		Where("team_id = ? AND group_session_id = ?", teamID, groupSessionID).
+		Find(&rows).Error; err != nil {
+		return nil, err
+	}
+	out := make([]string, 0, len(rows))
+	for _, r := range rows {
+		out = append(out, r.AgentID)
+	}
+	return out, nil
+}
+
+// BackfillLegacyGroupMessages attaches existing untagged messages in a chat
+// group to its initial group session.
+func (s *Store) BackfillLegacyGroupMessages(ctx context.Context, teamID, groupID, groupSessionID string) error {
+	return s.db.WithContext(ctx).Model(&MessageModel{}).
+		Where("team_id = ? AND group_id = ? AND group_session_id = ''", teamID, groupID).
+		Update("group_session_id", groupSessionID).Error
+}
+
+

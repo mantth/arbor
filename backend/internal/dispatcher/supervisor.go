@@ -433,6 +433,15 @@ func (s *Supervisor) executeItem(
 		item.Message.TargetType,
 	)
 
+	runDMSessionID := ""
+	runGroupSessionID := ""
+	if channelType == domain.RunChannelDM {
+		runDMSessionID = strings.TrimSpace(item.Message.DMSessionID)
+	}
+	if channelType == domain.RunChannelGroup {
+		runGroupSessionID = strings.TrimSpace(item.Message.GroupSessionID)
+	}
+
 	// Loop guard: check hop_count against agent.MaxHops (manual wake explicitly overrides).
 	maxHops := agent.MaxHops
 	if maxHops <= 0 {
@@ -442,22 +451,24 @@ func (s *Supervisor) executeItem(
 		if hopCount := extractHopCount(item.Message.Metadata); hopCount >= maxHops {
 			now := time.Now().UTC()
 			run := &domain.AgentRun{
-				ID:           "run_" + shortUUID(),
-				TeamID:       agent.TeamID,
-				AgentID:      agent.ID,
-				AgentName:    agent.Name,
-				DeliveryID:   item.Delivery.ID,
-				MessageID:    item.Message.ID,
-				ChannelType:  channelType,
-				GroupID:      runGroupID,
-				Project:      runProject,
-				RuntimeType:  agent.RuntimeType,
-				Status:       domain.RunStatusFailed,
-				WorkspaceDir: agent.WorkingDir,
-				ErrorMessage: fmt.Sprintf("loop guard triggered: hop_count (%d) reached max_hops (%d); click Wake to override manually", hopCount, maxHops),
-				StartedAt:    &now,
-				FinishedAt:   &now,
-				CreatedAt:    now,
+				ID:             "run_" + shortUUID(),
+				TeamID:         agent.TeamID,
+				AgentID:        agent.ID,
+				AgentName:      agent.Name,
+				DeliveryID:     item.Delivery.ID,
+				MessageID:      item.Message.ID,
+				ChannelType:    channelType,
+				GroupID:        runGroupID,
+				GroupSessionID: runGroupSessionID,
+				DMSessionID:    runDMSessionID,
+				Project:        runProject,
+				RuntimeType:    agent.RuntimeType,
+				Status:         domain.RunStatusFailed,
+				WorkspaceDir:   agent.WorkingDir,
+				ErrorMessage:   fmt.Sprintf("loop guard triggered: hop_count (%d) reached max_hops (%d); click Wake to override manually", hopCount, maxHops),
+				StartedAt:      &now,
+				FinishedAt:     &now,
+				CreatedAt:      now,
 			}
 			_ = s.hub.Store().CreateAgentRun(context.Background(), run)
 			s.hub.Broker().Publish(domain.Event{Type: "agent.run.finished", TeamID: agent.TeamID, Payload: run})
@@ -476,22 +487,24 @@ func (s *Supervisor) executeItem(
 		wtPath, branch, err := runtime.EnsureWorktree(parentCtx, agent.WorkingDir, agent.Name)
 		if err != nil {
 			run := &domain.AgentRun{
-				ID:           runID,
-				TeamID:       agent.TeamID,
-				AgentID:      agent.ID,
-				AgentName:    agent.Name,
-				DeliveryID:   item.Delivery.ID,
-				MessageID:    item.Message.ID,
-				ChannelType:  channelType,
-				GroupID:      runGroupID,
-				Project:      runProject,
-				RuntimeType:  agent.RuntimeType,
-				Status:       domain.RunStatusFailed,
-				WorkspaceDir: agent.WorkingDir,
-				ErrorMessage: fmt.Sprintf("worktree setup failed: %v", err),
-				StartedAt:    &now,
-				FinishedAt:   &now,
-				CreatedAt:    now,
+				ID:             runID,
+				TeamID:         agent.TeamID,
+				AgentID:        agent.ID,
+				AgentName:      agent.Name,
+				DeliveryID:     item.Delivery.ID,
+				MessageID:      item.Message.ID,
+				ChannelType:    channelType,
+				GroupID:        runGroupID,
+				GroupSessionID: runGroupSessionID,
+				DMSessionID:    runDMSessionID,
+				Project:        runProject,
+				RuntimeType:    agent.RuntimeType,
+				Status:         domain.RunStatusFailed,
+				WorkspaceDir:   agent.WorkingDir,
+				ErrorMessage:   fmt.Sprintf("worktree setup failed: %v", err),
+				StartedAt:      &now,
+				FinishedAt:     &now,
+				CreatedAt:      now,
 			}
 			_ = s.hub.Store().CreateAgentRun(context.Background(), run)
 			s.hub.Broker().Publish(domain.Event{Type: "agent.run.finished", TeamID: agent.TeamID, Payload: run})
@@ -501,23 +514,41 @@ func (s *Supervisor) executeItem(
 		worktreeBranch = branch
 	}
 
+	// DM sessions and group sessions each keep their own per-agent runtime
+	// session ID and ACP pool slot; the public chatroom keeps the existing
+	// shared agent.SessionID reuse/reset flow.
+	effectiveSessionID := agent.SessionID
+	sessionKey := ""
+	if channelType == domain.RunChannelDM && runDMSessionID != "" {
+		sessionKey = "dm:" + runDMSessionID
+		effectiveSessionID = ""
+		if dmSess, err := s.hub.Store().GetDMSession(context.Background(), agent.TeamID, runDMSessionID); err == nil && dmSess != nil {
+			effectiveSessionID = dmSess.RuntimeSessionID
+		}
+	} else if channelType == domain.RunChannelGroup && runGroupSessionID != "" {
+		sessionKey = "group:" + runGroupSessionID
+		effectiveSessionID, _ = s.hub.Store().GetGroupSessionAgentRuntimeID(context.Background(), agent.TeamID, runGroupSessionID, agent.ID)
+	}
+
 	run := &domain.AgentRun{
-		ID:           runID,
-		TeamID:       agent.TeamID,
-		AgentID:      agent.ID,
-		AgentName:    agent.Name,
-		DeliveryID:   item.Delivery.ID,
-		MessageID:    item.Message.ID,
-		ChannelType:  channelType,
-		GroupID:      runGroupID,
-		Project:      runProject,
-		RuntimeType:  agent.RuntimeType,
-		Status:       domain.RunStatusRunning,
-		WorkspaceDir: workspaceDir,
-		LogPath:      logPath,
-		SessionID:    agent.SessionID,
-		StartedAt:    &now,
-		CreatedAt:    now,
+		ID:             runID,
+		TeamID:         agent.TeamID,
+		AgentID:        agent.ID,
+		AgentName:      agent.Name,
+		DeliveryID:     item.Delivery.ID,
+		MessageID:      item.Message.ID,
+		ChannelType:    channelType,
+		GroupID:        runGroupID,
+		GroupSessionID: runGroupSessionID,
+		DMSessionID:    runDMSessionID,
+		Project:        runProject,
+		RuntimeType:    agent.RuntimeType,
+		Status:         domain.RunStatusRunning,
+		WorkspaceDir:   workspaceDir,
+		LogPath:        logPath,
+		SessionID:      effectiveSessionID,
+		StartedAt:      &now,
+		CreatedAt:      now,
 	}
 	if err := s.hub.Store().CreateAgentRun(context.Background(), run); err != nil {
 		log.Printf("[dispatcher] create agent run failed: %v", err)
@@ -597,7 +628,8 @@ func (s *Supervisor) executeItem(
 		ServerURL:    serverURL,
 		MCPServerURL: mcpURL,
 		AgentToken:   agent.Token,
-		SessionID:    agent.SessionID,
+		SessionID:    effectiveSessionID,
+		SessionKey:   sessionKey,
 		ExtraArgs:    agent.ExtraArgs,
 		EnvOverrides: agent.EnvOverrides,
 	}
@@ -620,7 +652,15 @@ func (s *Supervisor) executeItem(
 	run.FinishedAt = &finishedAt
 	if res.SessionID != "" {
 		run.SessionID = res.SessionID
-		if res.SessionID != agent.SessionID {
+		if channelType == domain.RunChannelDM && runDMSessionID != "" {
+			if res.SessionID != effectiveSessionID {
+				_ = s.hub.Store().UpdateDMSessionRuntimeSessionID(context.Background(), agent.TeamID, runDMSessionID, res.SessionID)
+			}
+		} else if channelType == domain.RunChannelGroup && runGroupSessionID != "" {
+			if res.SessionID != effectiveSessionID {
+				_ = s.hub.Store().UpsertGroupSessionAgentRuntimeID(context.Background(), agent.TeamID, runGroupID, runGroupSessionID, agent.ID, res.SessionID)
+			}
+		} else if res.SessionID != agent.SessionID {
 			_ = s.hub.Store().UpdateAgentSessionID(context.Background(), agent.TeamID, agent.ID, res.SessionID)
 		}
 	}
@@ -727,7 +767,17 @@ func (s *Supervisor) buildPrompt(ctx context.Context, agent *domain.Agent, agent
 	b.WriteString("3. Replies inherit the message's project automatically. To collaborate in a different project, pass its key to `send_message`; this requires the `project.cross` permission.\n")
 	b.WriteString("4. For team/group replies, use `delivery_policy: \"mentioned\"` with `mention_agent_ids` for agents who must act, `delivery_policy: \"none\"` for status updates that need no agent action, and `delivery_policy: \"all\"` only when every member must act.\n")
 	if item.Message.GroupID != "" {
-		fmt.Fprintf(&b, "5. To reply inside this group conversation, call `send_message` with `group_id: %q` and `parent_id: %q`.\n", item.Message.GroupID, item.Message.ID)
+		if item.Message.GroupSessionID != "" {
+			fmt.Fprintf(&b, "5. To reply inside this group session, call `send_message` with `group_id: %q`, `group_session_id: %q`, and `parent_id: %q`.\n", item.Message.GroupID, item.Message.GroupSessionID, item.Message.ID)
+		} else {
+			fmt.Fprintf(&b, "5. To reply inside this group conversation, call `send_message` with `group_id: %q` and `parent_id: %q`.\n", item.Message.GroupID, item.Message.ID)
+		}
+	} else if item.Message.SenderType == domain.ActorHuman && item.Message.TargetType == domain.TargetAgent {
+		if item.Message.DMSessionID != "" {
+			fmt.Fprintf(&b, "5. To reply privately inside this direct message session, call `send_message` with `target_type: \"human\"`, `parent_id: %q`, and `dm_session_id: %q`.\n", item.Message.ID, item.Message.DMSessionID)
+		} else {
+			fmt.Fprintf(&b, "5. To reply privately to the Human Commander, call `send_message` with `target_type: \"human\"` and `parent_id: %q`.\n", item.Message.ID)
+		}
 	} else if item.Message.TargetType == domain.TargetTeam || item.Message.TargetType == domain.TargetRole {
 		fmt.Fprintf(&b, "5. This delivery came from the public chatroom. To post your result back there, call `send_message` with `target_type: \"team\"`, `parent_id: %q`, and `delivery_policy: \"none\"` when only the human needs the result. Use `target_type=human` only for an intentionally private reply.\n", item.Message.ID)
 	}
@@ -770,11 +820,13 @@ func (s *Supervisor) referencedPromptMessages(ctx context.Context, actor domain.
 
 func (s *Supervisor) recentPromptMessages(ctx context.Context, actor domain.Actor, current domain.Message, referenced []domain.Message) []domain.Message {
 	messages, err := s.hub.ListMessages(ctx, actor, current.TeamID, service.ListMessagesInput{
-		GroupID:     current.GroupID,
-		GeneralOnly: current.GroupID == "",
-		Project:     current.Project,
-		BeforeSeq:   current.Seq,
-		Limit:       promptHistoryFetchLimit,
+		GroupID:        current.GroupID,
+		GroupSessionID: current.GroupSessionID,
+		DMSessionID:    current.DMSessionID,
+		GeneralOnly:    current.GroupID == "",
+		Project:        current.Project,
+		BeforeSeq:      current.Seq,
+		Limit:          promptHistoryFetchLimit,
 	})
 	if err != nil {
 		return nil
@@ -807,14 +859,23 @@ func (s *Supervisor) recentPromptMessages(ctx context.Context, actor domain.Acto
 
 func samePromptConversation(candidate, current domain.Message, agentID string) bool {
 	if candidate.GroupID != "" || current.GroupID != "" {
-		return candidate.GroupID != "" &&
-			candidate.GroupID == current.GroupID &&
-			candidate.Project == current.Project
+		if candidate.GroupID == "" || candidate.GroupID != current.GroupID || candidate.Project != current.Project {
+			return false
+		}
+		if current.GroupSessionID != "" || candidate.GroupSessionID != "" {
+			return candidate.GroupSessionID == current.GroupSessionID
+		}
+		return true
 	}
 	if candidate.Project != current.Project {
 		return false
 	}
 	if current.TargetType == domain.TargetAgent {
+		if current.DMSessionID != "" || candidate.DMSessionID != "" {
+			if candidate.DMSessionID != current.DMSessionID {
+				return false
+			}
+		}
 		return directPromptMessageBetween(candidate, current.SenderType, current.SenderID, agentID)
 	}
 	// Chatroom history contains public project messages only. Even when an

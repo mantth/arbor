@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -714,3 +715,188 @@ func TestSupervisorActiveRunLogsServedFromMemoryUntilPersisted(t *testing.T) {
 		t.Fatalf("expected both lines in persisted gzip log, got:\n%s", raw)
 	}
 }
+
+type recordingSessionAdapter struct {
+	mu          sync.Mutex
+	reqs        []runtime.RunRequest
+	nextSession int
+}
+
+func (a *recordingSessionAdapter) Type() string        { return domain.RuntimeCustomCmd }
+func (a *recordingSessionAdapter) Label() string       { return "Recording" }
+func (a *recordingSessionAdapter) Description() string { return "Test adapter" }
+func (a *recordingSessionAdapter) Detect(_ context.Context, _ string) domain.DetectedRuntime {
+	return domain.DetectedRuntime{Type: domain.RuntimeCustomCmd, Available: true}
+}
+func (a *recordingSessionAdapter) Run(_ context.Context, req runtime.RunRequest, _ func(int), _ func(runtime.LogChunk)) (runtime.RunResult, error) {
+	a.mu.Lock()
+	a.reqs = append(a.reqs, req)
+	sid := req.SessionID
+	if sid == "" {
+		a.nextSession++
+		sid = fmt.Sprintf("rt_sess_%d", a.nextSession)
+	}
+	a.mu.Unlock()
+	return runtime.RunResult{ExitCode: 0, SessionID: sid, FinalOutput: "ok"}, nil
+}
+
+func TestSupervisorDMSessionIsolationPreservesSharedSession(t *testing.T) {
+	ctx := context.Background()
+	hub, sup, human := setupTestSupervisor(t)
+
+	adapter := &recordingSessionAdapter{}
+	sup.Registry().Register(adapter)
+
+	team, err := hub.CreateTeam(ctx, human, service.CreateTeamInput{Name: "Iso Team", Slug: "iso-team"})
+	if err != nil {
+		t.Fatalf("create team: %v", err)
+	}
+	agent, err := hub.CreateAgent(ctx, human, team.ID, service.CreateAgentInput{
+		Name:         "worker",
+		Role:         domain.RoleDeveloper,
+		ApprovalMode: domain.ApprovalModeAuto,
+		RuntimeType:  domain.RuntimeCustomCmd,
+		AutoDispatch: true,
+	})
+	if err != nil {
+		t.Fatalf("create agent: %v", err)
+	}
+	if err := hub.Store().UpdateAgentSessionID(ctx, team.ID, agent.ID, "shared_room_1"); err != nil {
+		t.Fatalf("seed shared session: %v", err)
+	}
+
+	// Create 2 DM sessions.
+	dm2, err := hub.CreateDMSession(ctx, human, team.ID, agent.ID, service.CreateDMSessionInput{Title: "Second"})
+	if err != nil {
+		t.Fatalf("create dm2: %v", err)
+	}
+
+	// 1) Send a DM in dm2 -> should run with empty SessionID and SessionKey "dm:<dm2.ID>",
+	//    saving the returned runtime session ID to dm2 without touching agent.SessionID.
+	if _, err := hub.SendMessage(ctx, human, team.ID, service.SendMessageInput{
+		TargetType:     domain.TargetAgent,
+		TargetAgentIDs: []string{agent.ID},
+		DMSessionID:    dm2.ID,
+		Body:           "Turn 1 in DM 2",
+	}); err != nil {
+		t.Fatalf("send dm2 msg: %v", err)
+	}
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		adapter.mu.Lock()
+		n := len(adapter.reqs)
+		adapter.mu.Unlock()
+		if n >= 1 {
+			break
+		}
+		time.Sleep(25 * time.Millisecond)
+	}
+	// Wait briefly for post-run persistence to complete.
+	var updatedDM2 *domain.DMSession
+	for time.Now().Before(deadline) {
+		if s, err := hub.Store().GetDMSession(ctx, team.ID, dm2.ID); err == nil && s.RuntimeSessionID != "" {
+			updatedDM2 = s
+			break
+		}
+		time.Sleep(25 * time.Millisecond)
+	}
+	if updatedDM2 == nil || updatedDM2.RuntimeSessionID != "rt_sess_1" {
+		t.Fatalf("expected dm2 runtime_session_id=rt_sess_1, got %+v", updatedDM2)
+	}
+
+	// Verify agent.SessionID (shared group/room session) was NOT overwritten!
+	reloadedAgent, err := hub.Store().GetAgent(ctx, team.ID, agent.ID)
+	if err != nil {
+		t.Fatalf("get agent: %v", err)
+	}
+	if reloadedAgent.SessionID != "shared_room_1" {
+		t.Fatalf("expected shared agent.SessionID to remain shared_room_1, got %q", reloadedAgent.SessionID)
+	}
+
+	adapter.mu.Lock()
+	req0 := adapter.reqs[0]
+	adapter.mu.Unlock()
+	if req0.SessionID != "" || req0.SessionKey != "dm:"+dm2.ID {
+		t.Fatalf("unexpected first DM request: SessionID=%q SessionKey=%q", req0.SessionID, req0.SessionKey)
+	}
+}
+
+func TestSupervisorGroupSessionPerAgentBinding(t *testing.T) {
+	ctx := context.Background()
+	hub, sup, human := setupTestSupervisor(t)
+
+	adapter := &recordingSessionAdapter{}
+	sup.Registry().Register(adapter)
+
+	team, err := hub.CreateTeam(ctx, human, service.CreateTeamInput{Name: "Grp Iso Team", Slug: "grp-iso-team"})
+	if err != nil {
+		t.Fatalf("create team: %v", err)
+	}
+	alice, err := hub.CreateAgent(ctx, human, team.ID, service.CreateAgentInput{
+		Name:         "alice",
+		Role:         domain.RoleDeveloper,
+		ApprovalMode: domain.ApprovalModeAuto,
+		RuntimeType:  domain.RuntimeCustomCmd,
+		AutoDispatch: true,
+	})
+	if err != nil {
+		t.Fatalf("create alice: %v", err)
+	}
+	bob, err := hub.CreateAgent(ctx, human, team.ID, service.CreateAgentInput{
+		Name:         "bob",
+		Role:         domain.RoleReviewer,
+		ApprovalMode: domain.ApprovalModeAuto,
+		RuntimeType:  domain.RuntimeCustomCmd,
+		AutoDispatch: true,
+	})
+	if err != nil {
+		t.Fatalf("create bob: %v", err)
+	}
+	_ = hub.Store().UpdateAgentSessionID(ctx, team.ID, alice.ID, "alice_room")
+	_ = hub.Store().UpdateAgentSessionID(ctx, team.ID, bob.ID, "bob_room")
+
+	group, err := hub.CreateChatGroup(ctx, human, team.ID, service.CreateChatGroupInput{
+		Name:           "Squad",
+		MemberAgentIDs: []string{alice.ID, bob.ID},
+	})
+	if err != nil {
+		t.Fatalf("create group: %v", err)
+	}
+	gs2, err := hub.CreateGroupSession(ctx, human, team.ID, group.ID, service.CreateGroupSessionInput{Title: "Session 2"})
+	if err != nil {
+		t.Fatalf("create gs2: %v", err)
+	}
+
+	// Send a message into gs2 targeting both members -> each gets its own runtime
+	// session ID bound to (gs2.ID, agent.ID) without overwriting agent.SessionID.
+	if _, err := hub.SendMessage(ctx, human, team.ID, service.SendMessageInput{
+		TargetType:     domain.TargetGroup,
+		GroupID:        group.ID,
+		GroupSessionID: gs2.ID,
+		Body:           "Coordinate in gs2",
+	}); err != nil {
+		t.Fatalf("send group msg: %v", err)
+	}
+
+	deadline := time.Now().Add(5 * time.Second)
+	var aliceRT, bobRT string
+	for time.Now().Before(deadline) {
+		aliceRT, _ = hub.Store().GetGroupSessionAgentRuntimeID(ctx, team.ID, gs2.ID, alice.ID)
+		bobRT, _ = hub.Store().GetGroupSessionAgentRuntimeID(ctx, team.ID, gs2.ID, bob.ID)
+		if aliceRT != "" && bobRT != "" {
+			break
+		}
+		time.Sleep(25 * time.Millisecond)
+	}
+	if aliceRT == "" || bobRT == "" || aliceRT == bobRT {
+		t.Fatalf("expected distinct per-agent runtime session IDs in gs2, got alice=%q bob=%q", aliceRT, bobRT)
+	}
+
+	reloadedAlice, _ := hub.Store().GetAgent(ctx, team.ID, alice.ID)
+	reloadedBob, _ := hub.Store().GetAgent(ctx, team.ID, bob.ID)
+	if reloadedAlice.SessionID != "alice_room" || reloadedBob.SessionID != "bob_room" {
+		t.Fatalf("expected chatroom SessionIDs preserved, got alice=%q bob=%q", reloadedAlice.SessionID, reloadedBob.SessionID)
+	}
+}
+
+

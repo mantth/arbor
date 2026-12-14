@@ -27,18 +27,11 @@ export function LocalRuntimeModal({ team, agent, onClose, onSaved }: Props) {
   const [worktreeEnabled, setWorktreeEnabled] = useState(Boolean(agent.worktree_enabled));
   const [extraArgsText, setExtraArgsText] = useState((agent.extra_args || []).join(' '));
   const [maxHops, setMaxHops] = useState(agent.max_hops || 6);
-  const [sessionId, setSessionId] = useState(agent.session_id || '');
 
   const [testResult, setTestResult] = useState<DetectedRuntime | null>(null);
   const [testing, setTesting] = useState(false);
   const [saving, setSaving] = useState(false);
-  const [resetting, setResetting] = useState(false);
-  const [resetNotice, setResetNotice] = useState('');
   const [error, setError] = useState('');
-
-  useEffect(() => {
-    setSessionId(agent.session_id || '');
-  }, [agent.id, agent.session_id]);
 
   const detect = async () => {
     setLoadingDetect(true);
@@ -99,27 +92,6 @@ export function LocalRuntimeModal({ team, agent, onClose, onSaved }: Props) {
       setError((err as Error).message);
     } finally {
       setSaving(false);
-    }
-  };
-
-  const handleResetSession = async () => {
-    if (resetting) return;
-    setResetting(true);
-    setError('');
-    setResetNotice('');
-    try {
-      await api.updateAgent(team.id, agent.id, { session_id: '' });
-      setSessionId('');
-      setResetNotice(
-        isZh
-          ? '会话已重置，下次对话将创建新会话。'
-          : 'Session reset. A new session will be created on the next turn.',
-      );
-      onSaved();
-    } catch (err) {
-      setError((err as Error).message);
-    } finally {
-      setResetting(false);
     }
   };
 
@@ -394,38 +366,6 @@ export function LocalRuntimeModal({ team, agent, onClose, onSaved }: Props) {
                   {isZh ? 'Git Worktree 隔离' : 'Git Worktree Isolation'}
                 </label>
               </div>
-
-              {sessionId && (
-                <div className="flex items-center justify-between rounded-xl border border-transparent bg-slate-50 px-3 py-2 text-[11px] dark:border-transparent dark:bg-slate-800/60">
-                  <div className="min-w-0 truncate text-slate-600 dark:text-slate-300">
-                    {isZh ? '当前复用会话 ID：' : 'Active Session ID: '}
-                    <span className="font-mono text-indigo-600 dark:text-indigo-400">
-                      {sessionId}
-                    </span>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={handleResetSession}
-                    disabled={resetting}
-                    className="ml-2 shrink-0 rounded-lg border border-transparent bg-white px-2 py-0.5 text-[11px] text-slate-600 hover:bg-slate-100 disabled:cursor-not-allowed disabled:opacity-50 dark:border-transparent dark:bg-slate-900 dark:text-slate-300"
-                  >
-                    {resetting
-                      ? isZh
-                        ? '重置中...'
-                        : 'Resetting...'
-                      : isZh
-                        ? '重置会话'
-                        : 'Reset Session'}
-                  </button>
-                </div>
-              )}
-
-              {resetNotice && (
-                <div className="flex items-center gap-2 rounded-xl border border-transparent bg-emerald-50 px-3 py-2 text-[11px] text-emerald-700 dark:border-transparent dark:bg-emerald-950/40 dark:text-emerald-300">
-                  <CheckCircle2 className="h-3.5 w-3.5 shrink-0" />
-                  {resetNotice}
-                </div>
-              )}
             </>
           )}
 

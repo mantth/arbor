@@ -128,6 +128,20 @@ func (s *Server) registerRoutes() {
 		v1.PATCH("/teams/:teamID/groups/:groupID", s.handleUpdateChatGroup)
 		v1.DELETE("/teams/:teamID/groups/:groupID", s.handleDeleteChatGroup)
 
+		// Group Sessions (ATeam-side conversation threads inside chat groups)
+		v1.GET("/teams/:teamID/group-sessions", s.handleListGroupSessions)
+		v1.POST("/teams/:teamID/groups/:groupID/sessions", s.handleCreateGroupSession)
+		v1.PATCH("/teams/:teamID/group-sessions/:sessionID", s.handleUpdateGroupSession)
+		v1.POST("/teams/:teamID/group-sessions/:sessionID/agents/:agentID/reset", s.handleResetGroupSessionAgent)
+		v1.DELETE("/teams/:teamID/group-sessions/:sessionID", s.handleDeleteGroupSession)
+
+		// DM Sessions (ATeam-side private conversation threads per agent)
+		v1.GET("/teams/:teamID/dm-sessions", s.handleListDMSessions)
+		v1.POST("/teams/:teamID/agents/:agentID/dm-sessions", s.handleCreateDMSession)
+		v1.PATCH("/teams/:teamID/dm-sessions/:sessionID", s.handleUpdateDMSession)
+		v1.POST("/teams/:teamID/dm-sessions/:sessionID/reset", s.handleResetDMSession)
+		v1.DELETE("/teams/:teamID/dm-sessions/:sessionID", s.handleDeleteDMSession)
+
 		// Agents
 		v1.GET("/teams/:teamID/agents", s.handleListAgents)
 		v1.POST("/teams/:teamID/agents", s.handleCreateAgent)

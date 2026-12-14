@@ -8,8 +8,10 @@ import type {
   Approval,
   ArtifactFile,
   ChatGroup,
+  DMSession,
   DetectedRuntime,
   Feedback,
+  GroupSession,
   HealthInfo,
   IDEClientInfo,
   IDESyncResult,
@@ -350,6 +352,57 @@ export const api = {
   deleteChatGroup: (teamId: string, groupId: string) =>
     request<void>(`/api/v1/teams/${teamId}/groups/${groupId}`, { method: 'DELETE' }),
 
+  listDMSessions: (teamId: string, agentId?: string) => {
+    const sp = new URLSearchParams();
+    if (agentId) sp.set('agent_id', agentId);
+    const qs = sp.toString();
+    return request<{ dm_sessions: DMSession[] }>(
+      `/api/v1/teams/${teamId}/dm-sessions${qs ? `?${qs}` : ''}`,
+    ).then((r) => r.dm_sessions || []);
+  },
+  createDMSession: (teamId: string, agentId: string, payload: { title?: string } = {}) =>
+    request<DMSession>(`/api/v1/teams/${teamId}/agents/${agentId}/dm-sessions`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  updateDMSession: (teamId: string, sessionId: string, payload: { title: string }) =>
+    request<DMSession>(`/api/v1/teams/${teamId}/dm-sessions/${sessionId}`, {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
+    }),
+  resetDMSession: (teamId: string, sessionId: string) =>
+    request<DMSession>(`/api/v1/teams/${teamId}/dm-sessions/${sessionId}/reset`, {
+      method: 'POST',
+    }),
+  deleteDMSession: (teamId: string, sessionId: string) =>
+    request<void>(`/api/v1/teams/${teamId}/dm-sessions/${sessionId}`, { method: 'DELETE' }),
+
+  listGroupSessions: (teamId: string, groupId?: string) => {
+    const sp = new URLSearchParams();
+    if (groupId) sp.set('group_id', groupId);
+    const qs = sp.toString();
+    return request<{ group_sessions: GroupSession[] }>(
+      `/api/v1/teams/${teamId}/group-sessions${qs ? `?${qs}` : ''}`,
+    ).then((r) => r.group_sessions || []);
+  },
+  createGroupSession: (teamId: string, groupId: string, payload: { title?: string } = {}) =>
+    request<GroupSession>(`/api/v1/teams/${teamId}/groups/${groupId}/sessions`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  updateGroupSession: (teamId: string, sessionId: string, payload: { title: string }) =>
+    request<GroupSession>(`/api/v1/teams/${teamId}/group-sessions/${sessionId}`, {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
+    }),
+  resetGroupSessionAgent: (teamId: string, sessionId: string, agentId: string) =>
+    request<GroupSession>(
+      `/api/v1/teams/${teamId}/group-sessions/${sessionId}/agents/${agentId}/reset`,
+      { method: 'POST' },
+    ),
+  deleteGroupSession: (teamId: string, sessionId: string) =>
+    request<void>(`/api/v1/teams/${teamId}/group-sessions/${sessionId}`, { method: 'DELETE' }),
+
   listAgents: (teamId: string) =>
     request<{ agents: Agent[] }>(`/api/v1/teams/${teamId}/agents`).then((r) => r.agents || []),
   createAgent: (
@@ -457,6 +510,8 @@ export const api = {
       before_seq?: number;
       since_seq?: number;
       group_id?: string;
+      group_session_id?: string;
+      dm_session_id?: string;
     } = {},
   ) => {
     const sp = new URLSearchParams();
@@ -468,6 +523,8 @@ export const api = {
     if (params.before_seq && params.before_seq > 0) sp.set('before_seq', String(params.before_seq));
     if (params.since_seq && params.since_seq > 0) sp.set('since_seq', String(params.since_seq));
     if (params.group_id) sp.set('group_id', params.group_id);
+    if (params.group_session_id) sp.set('group_session_id', params.group_session_id);
+    if (params.dm_session_id) sp.set('dm_session_id', params.dm_session_id);
     return request<{ messages: Message[] }>(`/api/v1/teams/${teamId}/messages?${sp.toString()}`).then(
       (r) => r.messages || [],
     );
@@ -479,6 +536,8 @@ export const api = {
       target_agent_ids?: string[];
       target_role?: string;
       group_id?: string;
+      group_session_id?: string;
+      dm_session_id?: string;
       project?: string;
       kind: string;
       title: string;

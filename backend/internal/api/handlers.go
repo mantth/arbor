@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -309,12 +310,11 @@ func (s *Server) handleUpdateAgent(c *gin.Context) {
 	if s.terminals != nil {
 		s.terminals.Evict(agent.ID)
 	}
-	// An explicit session_id change (normally a reset to "") must also drop the
-	// cached ACP process; otherwise the next turn would silently reuse the old
-	// conversation even though the database no longer references it.
+	// An explicit session_id change (normally a reset to "") resets the shared
+	// group/chatroom session without disturbing isolated DM sessions.
 	if in.SessionID != nil && s.supervisor != nil {
 		if reg := s.supervisor.Registry(); reg != nil {
-			reg.EvictAgent(agent.ID)
+			reg.EvictAgentSession(agent.ID, "")
 		}
 	}
 	c.JSON(http.StatusOK, agent)
@@ -341,7 +341,208 @@ func (s *Server) handleDeleteAgent(c *gin.Context) {
 	if s.terminals != nil {
 		s.terminals.Evict(agentID)
 	}
+	if s.supervisor != nil {
+		if reg := s.supervisor.Registry(); reg != nil {
+			reg.EvictAgent(agentID)
+		}
+	}
 	c.Status(http.StatusNoContent)
+}
+
+// ---------- DM Sessions ----------
+
+func (s *Server) handleListDMSessions(c *gin.Context) {
+	sessions, err := s.hub.ListDMSessions(
+		c.Request.Context(),
+		actorFromGin(c),
+		c.Param("teamID"),
+		c.Query("agent_id"),
+	)
+	if err != nil {
+		writeServiceError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"dm_sessions": sessions})
+}
+
+func (s *Server) handleCreateDMSession(c *gin.Context) {
+	var in service.CreateDMSessionInput
+	if c.Request.ContentLength != 0 {
+		if err := c.ShouldBindJSON(&in); err != nil && !errors.Is(err, io.EOF) {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "invalid json body"})
+			return
+		}
+	}
+	sess, err := s.hub.CreateDMSession(
+		c.Request.Context(),
+		actorFromGin(c),
+		c.Param("teamID"),
+		c.Param("agentID"),
+		in,
+	)
+	if err != nil {
+		writeServiceError(c, err)
+		return
+	}
+	c.JSON(http.StatusCreated, sess)
+}
+
+func (s *Server) handleUpdateDMSession(c *gin.Context) {
+	var in service.UpdateDMSessionInput
+	if err := c.ShouldBindJSON(&in); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid json body"})
+		return
+	}
+	sess, err := s.hub.UpdateDMSession(
+		c.Request.Context(),
+		actorFromGin(c),
+		c.Param("teamID"),
+		c.Param("sessionID"),
+		in,
+	)
+	if err != nil {
+		writeServiceError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, sess)
+}
+
+func (s *Server) handleDeleteDMSession(c *gin.Context) {
+	sess, err := s.hub.DeleteDMSession(
+		c.Request.Context(),
+		actorFromGin(c),
+		c.Param("teamID"),
+		c.Param("sessionID"),
+	)
+	if err != nil {
+		writeServiceError(c, err)
+		return
+	}
+	if s.supervisor != nil && sess != nil {
+		if reg := s.supervisor.Registry(); reg != nil {
+			reg.EvictAgentSession(sess.AgentID, "dm:"+sess.ID)
+		}
+	}
+	c.Status(http.StatusNoContent)
+}
+
+// ---------- Group Sessions ----------
+
+func (s *Server) handleListGroupSessions(c *gin.Context) {
+	sessions, err := s.hub.ListGroupSessions(
+		c.Request.Context(),
+		actorFromGin(c),
+		c.Param("teamID"),
+		c.Query("group_id"),
+	)
+	if err != nil {
+		writeServiceError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"group_sessions": sessions})
+}
+
+func (s *Server) handleCreateGroupSession(c *gin.Context) {
+	var in service.CreateGroupSessionInput
+	if c.Request.ContentLength != 0 {
+		if err := c.ShouldBindJSON(&in); err != nil && !errors.Is(err, io.EOF) {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "invalid json body"})
+			return
+		}
+	}
+	sess, err := s.hub.CreateGroupSession(
+		c.Request.Context(),
+		actorFromGin(c),
+		c.Param("teamID"),
+		c.Param("groupID"),
+		in,
+	)
+	if err != nil {
+		writeServiceError(c, err)
+		return
+	}
+	c.JSON(http.StatusCreated, sess)
+}
+
+func (s *Server) handleUpdateGroupSession(c *gin.Context) {
+	var in service.UpdateGroupSessionInput
+	if err := c.ShouldBindJSON(&in); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid json body"})
+		return
+	}
+	sess, err := s.hub.UpdateGroupSession(
+		c.Request.Context(),
+		actorFromGin(c),
+		c.Param("teamID"),
+		c.Param("sessionID"),
+		in,
+	)
+	if err != nil {
+		writeServiceError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, sess)
+}
+
+func (s *Server) handleDeleteGroupSession(c *gin.Context) {
+	sess, agentIDs, err := s.hub.DeleteGroupSession(
+		c.Request.Context(),
+		actorFromGin(c),
+		c.Param("teamID"),
+		c.Param("sessionID"),
+	)
+	if err != nil {
+		writeServiceError(c, err)
+		return
+	}
+	if s.supervisor != nil && sess != nil {
+		if reg := s.supervisor.Registry(); reg != nil {
+			for _, agentID := range agentIDs {
+				reg.EvictAgentSession(agentID, "group:"+sess.ID)
+			}
+		}
+	}
+	c.Status(http.StatusNoContent)
+}
+
+func (s *Server) handleResetDMSession(c *gin.Context) {
+	sess, err := s.hub.ResetDMSession(
+		c.Request.Context(),
+		actorFromGin(c),
+		c.Param("teamID"),
+		c.Param("sessionID"),
+	)
+	if err != nil {
+		writeServiceError(c, err)
+		return
+	}
+	if s.supervisor != nil && sess != nil {
+		if reg := s.supervisor.Registry(); reg != nil {
+			reg.EvictAgentSession(sess.AgentID, "dm:"+sess.ID)
+		}
+	}
+	c.JSON(http.StatusOK, sess)
+}
+
+func (s *Server) handleResetGroupSessionAgent(c *gin.Context) {
+	agentID := c.Param("agentID")
+	sess, err := s.hub.ResetGroupSessionAgent(
+		c.Request.Context(),
+		actorFromGin(c),
+		c.Param("teamID"),
+		c.Param("sessionID"),
+		agentID,
+	)
+	if err != nil {
+		writeServiceError(c, err)
+		return
+	}
+	if s.supervisor != nil && sess != nil {
+		if reg := s.supervisor.Registry(); reg != nil {
+			reg.EvictAgentSession(agentID, "group:"+sess.ID)
+		}
+	}
+	c.JSON(http.StatusOK, sess)
 }
 
 // ---------- Files ----------
@@ -478,9 +679,13 @@ func (s *Server) handleDeleteFile(c *gin.Context) {
 
 func (s *Server) handleListMessages(c *gin.Context) {
 	groupID := c.Query("group_id")
+	groupSessionID := c.Query("group_session_id")
+	dmSessionID := c.Query("dm_session_id")
 	msgs, err := s.hub.ListMessages(c.Request.Context(), actorFromGin(c), c.Param("teamID"), service.ListMessagesInput{
-		GroupID:     groupID,
-		GeneralOnly: strings.TrimSpace(groupID) == "",
+		GroupID:        groupID,
+		GroupSessionID: groupSessionID,
+		DMSessionID:    dmSessionID,
+		GeneralOnly:    strings.TrimSpace(groupID) == "",
 		Project:     c.Query("project"),
 		Query:       c.Query("q"),
 		Kind:        c.Query("kind"),

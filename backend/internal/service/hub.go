@@ -651,6 +651,389 @@ func (h *Hub) DeleteChatGroup(ctx context.Context, actor domain.Actor, teamID, g
 	return nil
 }
 
+// ---------- DM Sessions ----------
+
+type CreateDMSessionInput struct {
+	Title string `json:"title"`
+}
+
+type UpdateDMSessionInput struct {
+	Title string `json:"title"`
+}
+
+func (h *Hub) ListDMSessions(ctx context.Context, actor domain.Actor, teamID, agentID string) ([]domain.DMSession, error) {
+	if err := h.AssertTeamAccess(actor, teamID); err != nil {
+		return nil, err
+	}
+	if !actor.IsHuman() {
+		agentID = actor.ID
+	}
+	return h.store.ListDMSessions(ctx, teamID, agentID)
+}
+
+func (h *Hub) ensureDefaultDMSession(ctx context.Context, teamID, agentID string) (*domain.DMSession, error) {
+	existing, err := h.store.ListDMSessions(ctx, teamID, agentID)
+	if err != nil {
+		return nil, err
+	}
+	if len(existing) > 0 {
+		if latest, err := h.store.GetLatestDMSession(ctx, teamID, agentID); err == nil && latest != nil {
+			return latest, nil
+		}
+		first := existing[0]
+		return &first, nil
+	}
+	agent, err := h.store.GetAgent(ctx, teamID, agentID)
+	if err != nil {
+		return nil, err
+	}
+	now := time.Now().UTC()
+	initial := &domain.DMSession{
+		ID:               "dms_" + shortUUID(),
+		TeamID:           teamID,
+		AgentID:          agentID,
+		Title:            "",
+		RuntimeSessionID: strings.TrimSpace(agent.SessionID),
+		CreatedAt:        now,
+		UpdatedAt:        now,
+	}
+	if err := h.store.CreateDMSession(ctx, initial); err != nil {
+		return nil, err
+	}
+	_ = h.store.BackfillLegacyDMMessages(ctx, teamID, agentID, initial.ID)
+	h.broker.Publish(domain.Event{
+		Type:    "dm_session.created",
+		TeamID:  teamID,
+		Payload: initial,
+	})
+	return initial, nil
+}
+
+func (h *Hub) CreateDMSession(ctx context.Context, actor domain.Actor, teamID, agentID string, in CreateDMSessionInput) (*domain.DMSession, error) {
+	if err := h.AssertTeamAccess(actor, teamID); err != nil {
+		return nil, err
+	}
+	if !actor.IsHuman() {
+		return nil, fmt.Errorf("%w: only the Human Commander can create DM sessions", ErrForbidden)
+	}
+	if _, err := h.store.GetAgent(ctx, teamID, agentID); err != nil {
+		return nil, err
+	}
+	existing, err := h.store.ListDMSessions(ctx, teamID, agentID)
+	if err != nil {
+		return nil, err
+	}
+	// If this agent has no DM sessions yet, create the initial session first and
+	// attach any legacy DM history to it so adding a session transitions cleanly
+	// from single-session to multi-session mode.
+	if len(existing) == 0 {
+		if _, err := h.ensureDefaultDMSession(ctx, teamID, agentID); err != nil {
+			return nil, err
+		}
+	}
+	now := time.Now().UTC()
+	sess := &domain.DMSession{
+		ID:               "dms_" + shortUUID(),
+		TeamID:           teamID,
+		AgentID:          agentID,
+		Title:            strings.TrimSpace(in.Title),
+		RuntimeSessionID: "",
+		CreatedAt:        now,
+		UpdatedAt:        now,
+	}
+	if err := h.store.CreateDMSession(ctx, sess); err != nil {
+		return nil, err
+	}
+	h.broker.Publish(domain.Event{
+		Type:    "dm_session.created",
+		TeamID:  teamID,
+		Payload: sess,
+	})
+	return sess, nil
+}
+
+func (h *Hub) UpdateDMSession(ctx context.Context, actor domain.Actor, teamID, sessionID string, in UpdateDMSessionInput) (*domain.DMSession, error) {
+	if err := h.AssertTeamAccess(actor, teamID); err != nil {
+		return nil, err
+	}
+	if !actor.IsHuman() {
+		return nil, fmt.Errorf("%w: only the Human Commander can update DM sessions", ErrForbidden)
+	}
+	updated, err := h.store.UpdateDMSessionTitle(ctx, teamID, sessionID, strings.TrimSpace(in.Title))
+	if err != nil {
+		return nil, err
+	}
+	h.broker.Publish(domain.Event{
+		Type:    "dm_session.updated",
+		TeamID:  teamID,
+		Payload: updated,
+	})
+	return updated, nil
+}
+
+// DeleteDMSession removes the DM session entry from ATeam only. Any session
+// state persisted on the agent runtime side is never deleted.
+func (h *Hub) DeleteDMSession(ctx context.Context, actor domain.Actor, teamID, sessionID string) (*domain.DMSession, error) {
+	if err := h.AssertTeamAccess(actor, teamID); err != nil {
+		return nil, err
+	}
+	if !actor.IsHuman() {
+		return nil, fmt.Errorf("%w: only the Human Commander can remove DM sessions", ErrForbidden)
+	}
+	sess, err := h.store.GetDMSession(ctx, teamID, sessionID)
+	if err != nil {
+		return nil, err
+	}
+	if err := h.store.DeleteDMSession(ctx, teamID, sessionID); err != nil {
+		return nil, err
+	}
+	h.broker.Publish(domain.Event{
+		Type:   "dm_session.deleted",
+		TeamID: teamID,
+		Payload: map[string]string{
+			"id":       sess.ID,
+			"agent_id": sess.AgentID,
+		},
+	})
+	return sess, nil
+}
+
+// ---------- Group Sessions ----------
+
+type CreateGroupSessionInput struct {
+	Title string `json:"title"`
+}
+
+type UpdateGroupSessionInput struct {
+	Title string `json:"title"`
+}
+
+func (h *Hub) ListGroupSessions(ctx context.Context, actor domain.Actor, teamID, groupID string) ([]domain.GroupSession, error) {
+	if err := h.AssertTeamAccess(actor, teamID); err != nil {
+		return nil, err
+	}
+	sessions, err := h.store.ListGroupSessions(ctx, teamID, groupID)
+	if err != nil {
+		return nil, err
+	}
+	if actor.IsHuman() {
+		return sessions, nil
+	}
+	// Agents only see sessions of groups they belong to.
+	groups, err := h.store.ListChatGroupsForAgent(ctx, teamID, actor.ID)
+	if err != nil {
+		return nil, err
+	}
+	allowed := make(map[string]struct{}, len(groups))
+	for _, g := range groups {
+		allowed[g.ID] = struct{}{}
+	}
+	out := make([]domain.GroupSession, 0, len(sessions))
+	for _, s := range sessions {
+		if _, ok := allowed[s.GroupID]; ok {
+			out = append(out, s)
+		}
+	}
+	return out, nil
+}
+
+func (h *Hub) ensureDefaultGroupSession(ctx context.Context, teamID, groupID string) (*domain.GroupSession, error) {
+	existing, err := h.store.ListGroupSessions(ctx, teamID, groupID)
+	if err != nil {
+		return nil, err
+	}
+	if len(existing) > 0 {
+		if latest, err := h.store.GetLatestGroupSession(ctx, teamID, groupID); err == nil && latest != nil {
+			return latest, nil
+		}
+		first := existing[0]
+		return &first, nil
+	}
+	group, err := h.store.GetChatGroup(ctx, teamID, groupID)
+	if err != nil {
+		return nil, err
+	}
+	now := time.Now().UTC()
+	initial := &domain.GroupSession{
+		ID:        "gs_" + shortUUID(),
+		TeamID:    teamID,
+		GroupID:   groupID,
+		Title:     "",
+		CreatedAt: now,
+		UpdatedAt: now,
+	}
+	if err := h.store.CreateGroupSession(ctx, initial); err != nil {
+		return nil, err
+	}
+	_ = h.store.BackfillLegacyGroupMessages(ctx, teamID, groupID, initial.ID)
+	// Seed existing group members' current runtime session IDs into the initial
+	// group session so ongoing group conversations keep their context.
+	if agents, err := h.store.ListAgents(ctx, teamID); err == nil {
+		memberSet := make(map[string]struct{}, len(group.MemberAgentIDs))
+		for _, id := range group.MemberAgentIDs {
+			memberSet[id] = struct{}{}
+		}
+		for _, a := range agents {
+			if _, ok := memberSet[a.ID]; !ok {
+				continue
+			}
+			if sid := strings.TrimSpace(a.SessionID); sid != "" {
+				_ = h.store.UpsertGroupSessionAgentRuntimeID(ctx, teamID, groupID, initial.ID, a.ID, sid)
+			}
+		}
+	}
+	h.broker.Publish(domain.Event{
+		Type:    "group_session.created",
+		TeamID:  teamID,
+		Payload: initial,
+	})
+	return initial, nil
+}
+
+func (h *Hub) CreateGroupSession(ctx context.Context, actor domain.Actor, teamID, groupID string, in CreateGroupSessionInput) (*domain.GroupSession, error) {
+	if err := h.AssertTeamAccess(actor, teamID); err != nil {
+		return nil, err
+	}
+	if !actor.IsHuman() {
+		return nil, fmt.Errorf("%w: only the Human Commander can create group sessions", ErrForbidden)
+	}
+	if _, err := h.store.GetChatGroup(ctx, teamID, groupID); err != nil {
+		return nil, err
+	}
+	existing, err := h.store.ListGroupSessions(ctx, teamID, groupID)
+	if err != nil {
+		return nil, err
+	}
+	if len(existing) == 0 {
+		if _, err := h.ensureDefaultGroupSession(ctx, teamID, groupID); err != nil {
+			return nil, err
+		}
+	}
+	now := time.Now().UTC()
+	sess := &domain.GroupSession{
+		ID:        "gs_" + shortUUID(),
+		TeamID:    teamID,
+		GroupID:   groupID,
+		Title:     strings.TrimSpace(in.Title),
+		CreatedAt: now,
+		UpdatedAt: now,
+	}
+	if err := h.store.CreateGroupSession(ctx, sess); err != nil {
+		return nil, err
+	}
+	h.broker.Publish(domain.Event{
+		Type:    "group_session.created",
+		TeamID:  teamID,
+		Payload: sess,
+	})
+	return sess, nil
+}
+
+func (h *Hub) UpdateGroupSession(ctx context.Context, actor domain.Actor, teamID, sessionID string, in UpdateGroupSessionInput) (*domain.GroupSession, error) {
+	if err := h.AssertTeamAccess(actor, teamID); err != nil {
+		return nil, err
+	}
+	if !actor.IsHuman() {
+		return nil, fmt.Errorf("%w: only the Human Commander can update group sessions", ErrForbidden)
+	}
+	updated, err := h.store.UpdateGroupSessionTitle(ctx, teamID, sessionID, strings.TrimSpace(in.Title))
+	if err != nil {
+		return nil, err
+	}
+	h.broker.Publish(domain.Event{
+		Type:    "group_session.updated",
+		TeamID:  teamID,
+		Payload: updated,
+	})
+	return updated, nil
+}
+
+// DeleteGroupSession removes the group session entry from ATeam only. Agent-side
+// sessions are never deleted. Returns the removed session and the agent IDs that
+// had local runtime bindings so the caller can release idle local ACP slots.
+func (h *Hub) DeleteGroupSession(ctx context.Context, actor domain.Actor, teamID, sessionID string) (*domain.GroupSession, []string, error) {
+	if err := h.AssertTeamAccess(actor, teamID); err != nil {
+		return nil, nil, err
+	}
+	if !actor.IsHuman() {
+		return nil, nil, fmt.Errorf("%w: only the Human Commander can remove group sessions", ErrForbidden)
+	}
+	sess, err := h.store.GetGroupSession(ctx, teamID, sessionID)
+	if err != nil {
+		return nil, nil, err
+	}
+	agentIDs, _ := h.store.ListGroupSessionAgentIDs(ctx, teamID, sessionID)
+	if err := h.store.DeleteGroupSession(ctx, teamID, sessionID); err != nil {
+		return nil, nil, err
+	}
+	h.broker.Publish(domain.Event{
+		Type:   "group_session.deleted",
+		TeamID: teamID,
+		Payload: map[string]string{
+			"id":       sess.ID,
+			"group_id": sess.GroupID,
+		},
+	})
+	return sess, agentIDs, nil
+}
+
+// ResetDMSession clears the bound agent runtime session ID for an ATeam DM
+// session so the next turn starts a fresh session on the agent side.
+func (h *Hub) ResetDMSession(ctx context.Context, actor domain.Actor, teamID, sessionID string) (*domain.DMSession, error) {
+	if err := h.AssertTeamAccess(actor, teamID); err != nil {
+		return nil, err
+	}
+	if !actor.IsHuman() {
+		return nil, fmt.Errorf("%w: only the Human Commander can reset DM sessions", ErrForbidden)
+	}
+	if _, err := h.store.GetDMSession(ctx, teamID, sessionID); err != nil {
+		return nil, err
+	}
+	if err := h.store.UpdateDMSessionRuntimeSessionID(ctx, teamID, sessionID, ""); err != nil {
+		return nil, err
+	}
+	updated, err := h.store.GetDMSession(ctx, teamID, sessionID)
+	if err != nil {
+		return nil, err
+	}
+	h.broker.Publish(domain.Event{
+		Type:    "dm_session.updated",
+		TeamID:  teamID,
+		Payload: updated,
+	})
+	return updated, nil
+}
+
+// ResetGroupSessionAgent clears one member agent's runtime session ID inside a
+// specific group session without affecting other members or channels.
+func (h *Hub) ResetGroupSessionAgent(ctx context.Context, actor domain.Actor, teamID, sessionID, agentID string) (*domain.GroupSession, error) {
+	if err := h.AssertTeamAccess(actor, teamID); err != nil {
+		return nil, err
+	}
+	if !actor.IsHuman() {
+		return nil, fmt.Errorf("%w: only the Human Commander can reset group sessions", ErrForbidden)
+	}
+	if _, err := h.store.GetGroupSession(ctx, teamID, sessionID); err != nil {
+		return nil, err
+	}
+	if _, err := h.store.GetAgent(ctx, teamID, agentID); err != nil {
+		return nil, err
+	}
+	if err := h.store.DeleteGroupSessionAgentRuntimeID(ctx, teamID, sessionID, agentID); err != nil {
+		return nil, err
+	}
+	updated, err := h.store.GetGroupSession(ctx, teamID, sessionID)
+	if err != nil {
+		return nil, err
+	}
+	h.broker.Publish(domain.Event{
+		Type:    "group_session.updated",
+		TeamID:  teamID,
+		Payload: updated,
+	})
+	return updated, nil
+}
+
 func (h *Hub) resolveGroupMembers(ctx context.Context, teamID string, keys []string) ([]string, error) {
 	agents, err := h.store.ListAgents(ctx, teamID)
 	if err != nil {
@@ -1322,6 +1705,8 @@ type SendMessageInput struct {
 	TargetAgentIDs []string       `json:"target_agent_ids"` // IDs or names within team
 	TargetRole     string         `json:"target_role"`
 	GroupID        string         `json:"group_id"`
+	GroupSessionID string         `json:"group_session_id"`
+	DMSessionID    string         `json:"dm_session_id"`
 	Project        string         `json:"project"` // optional project ID, key, or name; defaults to the actor's home project
 	Kind           string         `json:"kind"`
 	Title          string         `json:"title"`
@@ -1549,10 +1934,98 @@ func (h *Hub) SendMessage(ctx context.Context, actor domain.Actor, teamID string
 		}
 	}
 
+	explicitDMSession := strings.TrimSpace(in.DMSessionID) != ""
+	dmSessionID := strings.TrimSpace(in.DMSessionID)
+	explicitGroupSession := strings.TrimSpace(in.GroupSessionID) != ""
+	groupSessionID := strings.TrimSpace(in.GroupSessionID)
+	if groupID != "" && dmSessionID != "" {
+		return nil, fmt.Errorf("%w: dm_session_id cannot be used with group_id", ErrBadRequest)
+	}
+	if groupID == "" && groupSessionID != "" {
+		return nil, fmt.Errorf("%w: group_session_id requires group_id", ErrBadRequest)
+	}
+	if groupID != "" {
+		if groupSessionID == "" && parentMsg != nil && parentMsg.GroupID == groupID && parentMsg.GroupSessionID != "" {
+			groupSessionID = parentMsg.GroupSessionID
+		}
+		if groupSessionID != "" {
+			sess, err := h.store.GetGroupSession(ctx, teamID, groupSessionID)
+			if err != nil {
+				if errors.Is(err, store.ErrNotFound) {
+					if explicitGroupSession {
+						return nil, fmt.Errorf("%w: group session %q not found", ErrBadRequest, groupSessionID)
+					}
+				} else {
+					return nil, err
+				}
+			} else if sess.GroupID != groupID {
+				return nil, fmt.Errorf("%w: group session %q does not belong to group %q", ErrBadRequest, groupSessionID, groupID)
+			}
+		} else {
+			if latest, err := h.store.GetLatestGroupSession(ctx, teamID, groupID); err == nil && latest != nil {
+				groupSessionID = latest.ID
+			} else if errors.Is(err, store.ErrNotFound) {
+				sess, err := h.ensureDefaultGroupSession(ctx, teamID, groupID)
+				if err != nil {
+					return nil, err
+				}
+				groupSessionID = sess.ID
+			} else if err != nil {
+				return nil, err
+			}
+		}
+	}
+	if groupID == "" {
+		if dmSessionID == "" && parentMsg != nil && parentMsg.DMSessionID != "" {
+			dmSessionID = parentMsg.DMSessionID
+		}
+		isHumanToSingleAgent := actor.IsHuman() && targetType == domain.TargetAgent && len(recipients) == 1
+		isAgentToHuman := !actor.IsHuman() && targetType == domain.TargetHuman
+		if dmSessionID != "" {
+			sess, err := h.store.GetDMSession(ctx, teamID, dmSessionID)
+			if err != nil {
+				if errors.Is(err, store.ErrNotFound) {
+					if explicitDMSession {
+						return nil, fmt.Errorf("%w: dm session %q not found", ErrBadRequest, dmSessionID)
+					}
+				} else {
+					return nil, err
+				}
+			} else {
+				if isHumanToSingleAgent && sess.AgentID != recipients[0].ID {
+					return nil, fmt.Errorf("%w: dm session %q does not belong to target agent", ErrBadRequest, dmSessionID)
+				}
+				if isAgentToHuman && sess.AgentID != actor.ID {
+					return nil, fmt.Errorf("%w: dm session %q does not belong to sender agent", ErrBadRequest, dmSessionID)
+				}
+			}
+		} else if isHumanToSingleAgent {
+			sess, err := h.ensureDefaultDMSession(ctx, teamID, recipients[0].ID)
+			if err != nil {
+				return nil, err
+			}
+			dmSessionID = sess.ID
+		} else if isAgentToHuman {
+			if latest, err := h.store.GetLatestDMSession(ctx, teamID, actor.ID); err == nil && latest != nil {
+				dmSessionID = latest.ID
+			} else if errors.Is(err, store.ErrNotFound) {
+				sess, err := h.ensureDefaultDMSession(ctx, teamID, actor.ID)
+				if err != nil {
+					return nil, err
+				}
+				dmSessionID = sess.ID
+			} else if err != nil {
+				return nil, err
+			}
+		}
+	}
+
 	msg := &domain.Message{
 		ID:             "msg_" + shortUUID(),
 		TeamID:         teamID,
 		GroupID:        groupID,
+		GroupSessionID: groupSessionID,
+		DMSessionID:    dmSessionID,
 		Project:        project.Key,
 		SenderType:     actor.Type,
 		SenderID:       actor.ID,
@@ -1625,6 +2098,12 @@ func (h *Hub) SendMessage(ctx context.Context, actor domain.Actor, teamID string
 	if err := h.store.CreateMessageWithDeliveries(ctx, msg, deliveries, approvals); err != nil {
 		return nil, err
 	}
+	if dmSessionID != "" {
+		_ = h.store.TouchDMSession(ctx, teamID, dmSessionID)
+	}
+	if groupSessionID != "" {
+		_ = h.store.TouchGroupSession(ctx, teamID, groupSessionID)
+	}
 
 	fullMsg, err := h.store.GetMessage(ctx, teamID, msg.ID)
 	if err != nil {
@@ -1649,16 +2128,18 @@ func (h *Hub) SendMessage(ctx context.Context, actor domain.Actor, teamID string
 }
 
 type ListMessagesInput struct {
-	GroupID     string
-	GeneralOnly bool
-	Project     string
-	Query       string
-	Kind        string
-	Sender      string
-	SinceSeq    int64
-	BeforeSeq   int64
-	Limit       int
-	ParentID    string
+	GroupID        string
+	GroupSessionID string
+	DMSessionID    string
+	GeneralOnly    bool
+	Project        string
+	Query          string
+	Kind           string
+	Sender         string
+	SinceSeq       int64
+	BeforeSeq      int64
+	Limit          int
+	ParentID       string
 }
 
 func (h *Hub) ListMessages(ctx context.Context, actor domain.Actor, teamID string, in ListMessagesInput) ([]domain.Message, error) {
@@ -1670,17 +2151,19 @@ func (h *Hub) ListMessages(ctx context.Context, actor domain.Actor, teamID strin
 		return nil, err
 	}
 	filter := store.MessageFilter{
-		TeamID:      teamID,
-		GroupID:     in.GroupID,
-		GeneralOnly: in.GeneralOnly,
-		Project:     projectKey,
-		Query:       in.Query,
-		Kind:        in.Kind,
-		Sender:      in.Sender,
-		SinceSeq:    in.SinceSeq,
-		BeforeSeq:   in.BeforeSeq,
-		Limit:       in.Limit,
-		ParentID:    in.ParentID,
+		TeamID:         teamID,
+		GroupID:        in.GroupID,
+		GroupSessionID: in.GroupSessionID,
+		DMSessionID:    in.DMSessionID,
+		GeneralOnly:    in.GeneralOnly,
+		Project:        projectKey,
+		Query:          in.Query,
+		Kind:           in.Kind,
+		Sender:         in.Sender,
+		SinceSeq:       in.SinceSeq,
+		BeforeSeq:      in.BeforeSeq,
+		Limit:          in.Limit,
+		ParentID:       in.ParentID,
 	}
 	if !actor.IsHuman() {
 		filter.ViewerAgentID = actor.ID

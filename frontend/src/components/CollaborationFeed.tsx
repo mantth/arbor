@@ -31,6 +31,8 @@ import {
   SquareTerminal,
   SlidersHorizontal,
   ListFilter,
+  RotateCcw,
+  Settings,
   Tag,
   Briefcase,
   UserRound,
@@ -43,7 +45,9 @@ import {
   type AgentRun,
   type ArtifactFile,
   type ChatGroup,
+  type DMSession,
   type Delivery,
+  type GroupSession,
   type Message,
   type Project,
   type RunLogChunk,
@@ -70,7 +74,13 @@ interface Props {
   runs?: AgentRun[];
   liveLogs?: Record<string, RunLogChunk[]>;
   dmAgent?: Agent | null;
+  dmSession?: DMSession | null;
+  dmSessionLabel?: string;
+  dmSessionCount?: number;
   group?: ChatGroup | null;
+  groupSession?: GroupSession | null;
+  groupSessionLabel?: string;
+  groupSessionCount?: number;
   projects?: Project[];
   activeProject?: Project | null;
   onSelectProject?: (project: Project) => void;
@@ -78,6 +88,8 @@ interface Props {
   loadingOlderMessages?: boolean;
   onLoadOlder?: () => Promise<void> | void;
   onOpenDm?: (agentId: string) => void;
+  onCreateDmSession?: (agentId: string) => void;
+  onCreateGroupSession?: (groupId: string) => void;
   onEditGroup?: (group: ChatGroup) => void;
   onRefresh: () => void;
 }
@@ -373,7 +385,13 @@ export function CollaborationFeed({
   runs = [],
   liveLogs = {},
   dmAgent = null,
+  dmSession = null,
+  dmSessionLabel = '',
+  dmSessionCount = 0,
   group = null,
+  groupSession = null,
+  groupSessionLabel = '',
+  groupSessionCount = 0,
   projects = [],
   activeProject = null,
   onSelectProject,
@@ -381,6 +399,8 @@ export function CollaborationFeed({
   loadingOlderMessages = false,
   onLoadOlder,
   onOpenDm,
+  onCreateDmSession,
+  onCreateGroupSession,
   onEditGroup,
   onRefresh,
 }: Props) {
@@ -441,9 +461,9 @@ export function CollaborationFeed({
   }, [dmTerminalAvailable, dmMode]);
 
   const channelKey = group
-    ? `${team.id}:group:${group.id}`
+    ? `${team.id}:group:${group.id}:${groupSession?.id || 'default'}`
     : dmAgent
-      ? `${team.id}:dm:${dmAgent.id}`
+      ? `${team.id}:dm:${dmAgent.id}:${dmSession?.id || 'default'}`
       : `${team.id}:room`;
   const groupMemberAgents = useMemo(() => {
     if (!group) return [];
@@ -459,13 +479,16 @@ export function CollaborationFeed({
   const dmMessageIds = useMemo(() => {
     const ids = new Set<string>();
     if (!dmAgent) return ids;
+    const matchesSession = (m: Message) =>
+      dmSession ? m.dm_session_id === dmSession.id : !m.dm_session_id;
     for (const m of messages) {
-      if (isDirectHumanAgentMessage(m, dmAgent.id)) ids.add(m.id);
+      if (matchesSession(m) && isDirectHumanAgentMessage(m, dmAgent.id)) ids.add(m.id);
     }
     if (ids.size > 0) {
       const sorted = [...messages].sort((a, b) => a.seq - b.seq);
       for (const m of sorted) {
         if (!m.parent_id || !ids.has(m.parent_id)) continue;
+        if (!matchesSession(m)) continue;
         if (
           (m.sender_type === 'agent' && m.sender_id === dmAgent.id) ||
           m.sender_type === 'human'
@@ -475,17 +498,20 @@ export function CollaborationFeed({
       }
     }
     return ids;
-  }, [messages, dmAgent]);
+  }, [messages, dmAgent, dmSession]);
 
   // The chatroom holds team/role collaboration, system notices, and agent-to-agent
   // direct messages (commander oversight). Human <-> agent DMs live in DM channels.
   const channelMessages = useMemo(() => {
     const inProject = (m: Message) => !activeProjectKey || m.project === activeProjectKey;
     if (group) {
+      const matchesGroupSession = (m: Message) =>
+        groupSession ? m.group_session_id === groupSession.id : !m.group_session_id;
       return messages.filter(
         (m) =>
           inProject(m) &&
-          (m.group_id === group.id || (m.sender_type === 'system' && !m.group_id)),
+          ((m.group_id === group.id && matchesGroupSession(m)) ||
+            (m.sender_type === 'system' && !m.group_id)),
       );
     }
     if (dmAgent) return messages.filter((m) => inProject(m) && dmMessageIds.has(m.id));
@@ -496,7 +522,7 @@ export function CollaborationFeed({
         (m.sender_type === 'system' ||
           !(m.target_type === 'human' || (m.sender_type === 'human' && m.target_type === 'agent'))),
     );
-  }, [messages, dmAgent, dmMessageIds, group, activeProjectKey]);
+  }, [messages, dmAgent, dmMessageIds, group, groupSession, activeProjectKey]);
 
   // Composer state
   const [targetType, setTargetType] = useState<'team' | 'agent' | 'role'>('team');
@@ -619,6 +645,8 @@ export function CollaborationFeed({
           kind: searchKind,
           limit: 100,
           group_id: group?.id,
+          group_session_id: group && groupSession ? groupSession.id : undefined,
+          dm_session_id: !group && dmSession ? dmSession.id : undefined,
           project: activeProjectKey || undefined,
         });
         if (!cancelled) setFilteredMessages(res);
@@ -632,18 +660,36 @@ export function CollaborationFeed({
       cancelled = true;
       window.clearTimeout(timer);
     };
-  }, [team.id, searchQuery, searchKind, messages.length, group?.id, activeProjectKey]);
+  }, [
+    team.id,
+    searchQuery,
+    searchKind,
+    messages.length,
+    group?.id,
+    groupSession?.id,
+    dmSession?.id,
+    activeProjectKey,
+  ]);
 
   // Apply the active channel filter to server-side search results as well.
   const channelFilteredMessages = useMemo(() => {
     if (filteredMessages === null) return null;
     const inProject = (m: Message) => !activeProjectKey || m.project === activeProjectKey;
     if (group) {
-      return filteredMessages.filter((m) => inProject(m) && m.group_id === group.id);
+      const matchesGroupSession = (m: Message) =>
+        groupSession ? m.group_session_id === groupSession.id : !m.group_session_id;
+      return filteredMessages.filter(
+        (m) => inProject(m) && m.group_id === group.id && matchesGroupSession(m),
+      );
     }
     if (dmAgent) {
+      const matchesSession = (m: Message) =>
+        dmSession ? m.dm_session_id === dmSession.id : !m.dm_session_id;
       return filteredMessages.filter(
-        (m) => inProject(m) && (dmMessageIds.has(m.id) || isDirectHumanAgentMessage(m, dmAgent.id)),
+        (m) =>
+          inProject(m) &&
+          matchesSession(m) &&
+          (dmMessageIds.has(m.id) || isDirectHumanAgentMessage(m, dmAgent.id)),
       );
     }
     return filteredMessages.filter(
@@ -653,7 +699,55 @@ export function CollaborationFeed({
         (m.sender_type === 'system' ||
           !(m.target_type === 'human' || (m.sender_type === 'human' && m.target_type === 'agent'))),
     );
-  }, [filteredMessages, dmAgent, dmMessageIds, group, activeProjectKey]);
+  }, [filteredMessages, dmAgent, dmSession, dmMessageIds, group, groupSession, activeProjectKey]);
+
+  const [sessionSettingsOpen, setSessionSettingsOpen] = useState(false);
+  const [resettingAgentId, setResettingAgentId] = useState<string | null>(null);
+  const [sessionResetError, setSessionResetError] = useState('');
+
+  const sessionSettingsAgents = useMemo(() => {
+    if (dmAgent) return [dmAgent];
+    if (group) return groupMemberAgents;
+    return projectAgents;
+  }, [dmAgent, group, groupMemberAgents, projectAgents]);
+
+  const getAgentActiveRuntimeSessionId = (agent: Agent): string => {
+    if (dmAgent) {
+      return dmSession ? dmSession.runtime_session_id || '' : agent.session_id || '';
+    }
+    if (group) {
+      return groupSession ? groupSession.agent_sessions?.[agent.id] || '' : agent.session_id || '';
+    }
+    return agent.session_id || '';
+  };
+
+  const handleResetChannelAgentSession = async (agent: Agent) => {
+    if (resettingAgentId) return;
+    setResettingAgentId(agent.id);
+    setSessionResetError('');
+    try {
+      if (dmAgent) {
+        if (dmSession) {
+          await api.resetDMSession(team.id, dmSession.id);
+        } else {
+          await api.updateAgent(team.id, agent.id, { session_id: '' });
+        }
+      } else if (group) {
+        if (groupSession) {
+          await api.resetGroupSessionAgent(team.id, groupSession.id, agent.id);
+        } else {
+          await api.updateAgent(team.id, agent.id, { session_id: '' });
+        }
+      } else {
+        await api.updateAgent(team.id, agent.id, { session_id: '' });
+      }
+      onRefresh();
+    } catch (err) {
+      setSessionResetError((err as Error).message);
+    } finally {
+      setResettingAgentId(null);
+    }
+  };
 
   // Reset transient conversation state when switching between chatroom and DMs.
   useEffect(() => {
@@ -676,7 +770,9 @@ export function CollaborationFeed({
     setComposerMenuView('root');
     setMemberPickerOpen(false);
     setMentionQuery(null);
-  }, [team.id, dmAgent?.id, group?.id]);
+    setSessionSettingsOpen(false);
+    setSessionResetError('');
+  }, [team.id, dmAgent?.id, dmSession?.id, group?.id, groupSession?.id]);
 
   useEffect(() => {
     if (!activeProjectKey || isGroup || isDm) return;
@@ -698,19 +794,36 @@ export function CollaborationFeed({
         if (r.status !== 'running') return false;
         if (r.channel_type) {
           if (activeProjectKey && r.project !== activeProjectKey) return false;
-          if (dmAgent) return r.channel_type === 'dm' && r.agent_id === dmAgent.id;
-          if (group) return r.channel_type === 'group' && r.group_id === group.id;
+          if (dmAgent) {
+            if (r.channel_type !== 'dm' || r.agent_id !== dmAgent.id) return false;
+            if (dmSession) return !r.dm_session_id || r.dm_session_id === dmSession.id;
+            return !r.dm_session_id;
+          }
+          if (group) {
+            if (r.channel_type !== 'group' || r.group_id !== group.id) return false;
+            if (groupSession) return !r.group_session_id || r.group_session_id === groupSession.id;
+            return !r.group_session_id;
+          }
           return r.channel_type === 'room';
         }
         if (r.message_id) {
           const triggerMsg = messageById.get(r.message_id);
           if (!triggerMsg) return false;
           if (activeProjectKey && triggerMsg.project !== activeProjectKey) return false;
-          if (group) return triggerMsg.group_id === group.id;
+          if (group) {
+            const matchesGroupSession = groupSession
+              ? triggerMsg.group_session_id === groupSession.id
+              : !triggerMsg.group_session_id;
+            return triggerMsg.group_id === group.id && matchesGroupSession;
+          }
           if (dmAgent) {
+            const matchesSession = dmSession
+              ? triggerMsg.dm_session_id === dmSession.id
+              : !triggerMsg.dm_session_id;
             return (
               !triggerMsg.group_id &&
               r.agent_id === dmAgent.id &&
+              matchesSession &&
               (dmMessageIds.has(triggerMsg.id) || isDirectHumanAgentMessage(triggerMsg, dmAgent.id))
             );
           }
@@ -727,7 +840,7 @@ export function CollaborationFeed({
         if (group) return group.member_agent_ids.includes(r.agent_id);
         return true;
       }),
-    [runs, dmAgent, group, activeProjectKey, messageById, dmMessageIds],
+    [runs, dmAgent, dmSession, group, groupSession, activeProjectKey, messageById, dmMessageIds],
   );
 
   const triggerLoadOlder = () => {
@@ -954,6 +1067,8 @@ export function CollaborationFeed({
         target_agent_ids: effectiveTargetType === 'agent' ? effectiveAgentIds : undefined,
         target_role: effectiveTargetType === 'role' ? targetRole : undefined,
         group_id: isGroup && group ? group.id : undefined,
+        group_session_id: isGroup && groupSession ? groupSession.id : undefined,
+        dm_session_id: isDm && dmSession ? dmSession.id : undefined,
         project: activeProject?.key,
         kind,
         title: isDm ? '' : title.trim(),
@@ -1207,6 +1322,22 @@ export function CollaborationFeed({
                 <span className="truncate text-sm font-semibold text-slate-800 dark:text-slate-100">
                   {group.name}
                 </span>
+                {groupSessionCount > 1 && groupSessionLabel && (
+                  <span className="max-w-[140px] truncate rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-medium text-slate-600 dark:bg-slate-800 dark:text-slate-300">
+                    {groupSessionLabel}
+                  </span>
+                )}
+                {onCreateGroupSession && (
+                  <button
+                    type="button"
+                    onClick={() => onCreateGroupSession(group.id)}
+                    title={t('groupNewSession')}
+                    aria-label={t('groupNewSession')}
+                    className="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-md text-slate-400 transition hover:bg-slate-100 hover:text-indigo-600 dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-indigo-400"
+                  >
+                    <MessageSquarePlus className="h-3.5 w-3.5" />
+                  </button>
+                )}
                 <span className="rounded bg-indigo-50 px-1.5 py-0.2 text-[10px] font-medium text-indigo-600 dark:bg-indigo-950/60 dark:text-indigo-300">
                   {t('groupTag')}
                 </span>
@@ -1266,6 +1397,22 @@ export function CollaborationFeed({
                 <span className="truncate text-sm font-semibold text-slate-800 dark:text-slate-100">
                   {dmAgent.name}
                 </span>
+                {dmSessionCount > 1 && dmSessionLabel && (
+                  <span className="max-w-[140px] truncate rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-medium text-slate-600 dark:bg-slate-800 dark:text-slate-300">
+                    {dmSessionLabel}
+                  </span>
+                )}
+                {onCreateDmSession && (
+                  <button
+                    type="button"
+                    onClick={() => onCreateDmSession(dmAgent.id)}
+                    title={t('dmNewSession')}
+                    aria-label={t('dmNewSession')}
+                    className="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-md text-slate-400 transition hover:bg-slate-100 hover:text-indigo-600 dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-indigo-400"
+                  >
+                    <MessageSquarePlus className="h-3.5 w-3.5" />
+                  </button>
+                )}
                 <button
                   type="button"
                   onClick={() => {
@@ -1430,6 +1577,18 @@ export function CollaborationFeed({
               { value: 'update', label: t('kind_update') },
             ]}
           />
+          <button
+            type="button"
+            onClick={() => {
+              setSessionResetError('');
+              setSessionSettingsOpen(true);
+            }}
+            title={t('sessionSettingsTitle')}
+            aria-label={t('sessionSettingsTitle')}
+            className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-white text-slate-500 transition hover:bg-slate-100 hover:text-slate-700 lg:h-8 lg:w-8 dark:bg-slate-800 dark:text-slate-300 dark:hover:bg-slate-700 dark:hover:text-slate-100"
+          >
+            <Settings className="h-3.5 w-3.5" />
+          </button>
 
         </div>
         )}
@@ -2532,6 +2691,92 @@ export function CollaborationFeed({
           file={previewFile}
           onClose={() => setPreviewFile(null)}
         />
+      )}
+
+      {sessionSettingsOpen && (
+        <div
+          className="mobile-sheet-overlay fixed inset-0 z-50 m-0 flex items-end justify-center bg-slate-950/60 p-0 backdrop-blur-xs sm:items-center sm:p-4"
+          onMouseDown={(e) => {
+            if (e.target === e.currentTarget) setSessionSettingsOpen(false);
+          }}
+        >
+          <div className="max-h-[85vh] w-full max-w-md overflow-hidden rounded-t-2xl bg-white shadow-[0_16px_44px_-20px_rgba(0,0,0,0.24)] sm:rounded-2xl dark:bg-slate-900">
+            <div className="flex items-center justify-between border-b border-slate-100 px-5 py-3.5 dark:border-slate-800">
+              <div className="flex min-w-0 items-center gap-2">
+                <Settings className="h-4 w-4 shrink-0 text-slate-400" />
+                <h3 className="truncate text-sm font-semibold text-slate-900 dark:text-slate-100">
+                  {t('sessionSettingsTitle')}
+                </h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setSessionSettingsOpen(false)}
+                className="rounded-lg p-1 text-slate-400 transition hover:bg-slate-100 hover:text-slate-600 dark:hover:bg-slate-800 dark:hover:text-slate-200"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <div className="max-h-[65vh] space-y-2 overflow-y-auto p-4">
+              {sessionResetError && (
+                <div className="rounded-xl bg-rose-50 px-3 py-2 text-xs text-rose-700 dark:bg-rose-950/50 dark:text-rose-300">
+                  {sessionResetError}
+                </div>
+              )}
+
+              {sessionSettingsAgents.length === 0 ? (
+                <div className="py-6 text-center text-xs text-slate-400 dark:text-slate-500">
+                  {t('sessionSettingsEmpty')}
+                </div>
+              ) : (
+                sessionSettingsAgents.map((agent) => {
+                  const sid = getAgentActiveRuntimeSessionId(agent);
+                  const isResetting = resettingAgentId === agent.id;
+                  return (
+                    <div
+                      key={agent.id}
+                      className="flex items-center justify-between gap-3 rounded-xl bg-slate-50 px-3 py-2.5 dark:bg-slate-800/60"
+                    >
+                      <div className="flex min-w-0 flex-1 items-center gap-2.5">
+                        <EntityAvatar
+                          id={agent.id}
+                          name={agent.name}
+                          role={agent.role}
+                          online={agent.online}
+                          size="xs"
+                        />
+                        <div className="min-w-0 flex-1">
+                          <div className="truncate text-xs font-medium text-slate-800 dark:text-slate-100">
+                            {agent.name}
+                          </div>
+                          <div
+                            title={sid || undefined}
+                            className={`truncate text-[11px] ${
+                              sid
+                                ? 'font-mono text-indigo-600 dark:text-indigo-400'
+                                : 'text-slate-400 dark:text-slate-500'
+                            }`}
+                          >
+                            {sid || t('sessionSettingsNone')}
+                          </div>
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        disabled={!sid || Boolean(resettingAgentId)}
+                        onClick={() => void handleResetChannelAgentSession(agent)}
+                        className="inline-flex shrink-0 items-center gap-1 rounded-lg bg-white px-2.5 py-1.5 text-[11px] font-medium text-slate-700 transition hover:bg-slate-100 disabled:cursor-not-allowed disabled:opacity-45 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-700"
+                      >
+                        <RotateCcw className={`h-3 w-3 ${isResetting ? 'animate-spin' : ''}`} />
+                        {isResetting ? t('sessionSettingsResetting') : t('sessionSettingsReset')}
+                      </button>
+                    </div>
+                  );
+                })
+              )}
+            </div>
+          </div>
+        </div>
       )}
     </div>
   );

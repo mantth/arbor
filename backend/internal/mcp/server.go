@@ -331,6 +331,8 @@ func NewServerWithWaker(hub *service.Hub, actor domain.Actor, waker AgentWaker, 
 		TargetAgentIDs  []string `json:"target_agent_ids,omitempty" jsonschema:"Agent IDs or names within your team when target_type is agent"`
 		TargetRole      string   `json:"target_role,omitempty" jsonschema:"Target role name when target_type is role"`
 		GroupID         string   `json:"group_id,omitempty" jsonschema:"Chat group ID for group conversations; requires membership. Use delivery_policy to control which members receive deliveries"`
+		GroupSessionID  string   `json:"group_session_id,omitempty" jsonschema:"Optional ATeam group session ID when replying inside a specific group session"`
+		DMSessionID     string   `json:"dm_session_id,omitempty" jsonschema:"Optional ATeam private DM session ID when replying privately to the Human Commander"`
 		Project         string   `json:"project,omitempty" jsonschema:"Project ID, key, or name. Defaults to your home project; collaborating in another project requires the project.cross permission"`
 		Kind            string   `json:"kind,omitempty" jsonschema:"Message kind: task, handoff, doc_sync, question, or update"`
 		Title           string   `json:"title,omitempty" jsonschema:"Short summary title for the message"`
@@ -366,6 +368,8 @@ func NewServerWithWaker(hub *service.Hub, actor domain.Actor, waker AgentWaker, 
 			TargetAgentIDs: in.TargetAgentIDs,
 			TargetRole:     in.TargetRole,
 			GroupID:        in.GroupID,
+			GroupSessionID: in.GroupSessionID,
+			DMSessionID:    in.DMSessionID,
 			Project:        in.Project,
 			Kind:           in.Kind,
 			Title:          in.Title,

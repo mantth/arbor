@@ -155,17 +155,45 @@ func (a *ACPAdapter) Close() error {
 	return nil
 }
 
-// EvictAgent closes and removes any cached ACP process for the given agent ID.
+// EvictAgent closes and removes all cached ACP processes for the given agent ID.
 func (a *ACPAdapter) EvictAgent(agentID string) {
 	a.mu.Lock()
-	s, ok := a.sessions[agentID]
+	var evicted []*acpPooledSession
+	for k, s := range a.sessions {
+		if s.agentKey == agentID || k == agentID {
+			delete(a.sessions, k)
+			evicted = append(evicted, s)
+		}
+	}
+	a.mu.Unlock()
+	for _, s := range evicted {
+		if s != nil {
+			s.shutdown()
+		}
+	}
+}
+
+// EvictAgentSession closes and removes the cached ACP process for a specific
+// session scope of an agent ("" for the shared session, or e.g. "dm:<id>").
+func (a *ACPAdapter) EvictAgentSession(agentID, sessionKey string) {
+	slotKey := acpSlotKey(agentID, sessionKey)
+	a.mu.Lock()
+	s, ok := a.sessions[slotKey]
 	if ok {
-		delete(a.sessions, agentID)
+		delete(a.sessions, slotKey)
 	}
 	a.mu.Unlock()
 	if ok && s != nil {
 		s.shutdown()
 	}
+}
+
+func acpSlotKey(agentKey, sessionKey string) string {
+	scope := strings.TrimSpace(sessionKey)
+	if scope == "" {
+		return agentKey
+	}
+	return agentKey + "|" + scope
 }
 
 func (a *ACPAdapter) reapIdleLoop() {
@@ -260,11 +288,12 @@ func (a *ACPAdapter) Run(ctx context.Context, req RunRequest, onStart func(pid i
 	if agentKey == "" {
 		agentKey = "anon:" + bin + "|" + cwd
 	}
-	poolKey := agentKey + "|" + bin + "|" + cwd + "|" + strings.Join(args, "\x00")
+	slotKey := acpSlotKey(agentKey, req.SessionKey)
+	poolKey := slotKey + "|" + bin + "|" + cwd + "|" + strings.Join(args, "\x00")
 
 	var finalOutput strings.Builder
 
-	sess, reused, err := a.acquireSession(ctx, req, agentKey, poolKey, bin, cwd, args, onLog, &finalOutput)
+	sess, reused, err := a.acquireSession(ctx, req, agentKey, slotKey, poolKey, bin, cwd, args, onLog, &finalOutput)
 	if err != nil {
 		return RunResult{ExitCode: -1}, err
 	}
@@ -274,8 +303,8 @@ func (a *ACPAdapter) Run(ctx context.Context, req RunRequest, onStart func(pid i
 
 	// Re-check liveness after acquiring turnMu in case process died while waiting.
 	if !sess.isAlive() {
-		a.evictIfSame(agentKey, sess)
-		sess, reused, err = a.acquireSession(ctx, req, agentKey, poolKey, bin, cwd, args, onLog, &finalOutput)
+		a.evictIfSame(slotKey, sess)
+		sess, reused, err = a.acquireSession(ctx, req, agentKey, slotKey, poolKey, bin, cwd, args, onLog, &finalOutput)
 		if err != nil {
 			return RunResult{ExitCode: -1}, err
 		}
@@ -322,7 +351,7 @@ func (a *ACPAdapter) Run(ctx context.Context, req RunRequest, onStart func(pid i
 	if promptErr != nil {
 		// Evict broken or canceled session so the next turn starts cleanly.
 		if !sess.isAlive() || ctx.Err() != nil {
-			a.evictIfSame(agentKey, sess)
+			a.evictIfSame(slotKey, sess)
 			go sess.shutdown()
 		}
 		if ctx.Err() != nil {
@@ -349,10 +378,10 @@ func (a *ACPAdapter) Run(ctx context.Context, req RunRequest, onStart func(pid i
 	}, nil
 }
 
-func (a *ACPAdapter) evictIfSame(agentKey string, target *acpPooledSession) {
+func (a *ACPAdapter) evictIfSame(slotKey string, target *acpPooledSession) {
 	a.mu.Lock()
-	if cur, ok := a.sessions[agentKey]; ok && cur == target {
-		delete(a.sessions, agentKey)
+	if cur, ok := a.sessions[slotKey]; ok && cur == target {
+		delete(a.sessions, slotKey)
 	}
 	a.mu.Unlock()
 }
@@ -360,19 +389,20 @@ func (a *ACPAdapter) evictIfSame(agentKey string, target *acpPooledSession) {
 func (a *ACPAdapter) acquireSession(
 	ctx context.Context,
 	req RunRequest,
-	agentKey, poolKey, bin, cwd string,
+	agentKey, slotKey, poolKey, bin, cwd string,
 	args []string,
 	onLog func(LogChunk),
 	finalOutput *strings.Builder,
 ) (*acpPooledSession, bool, error) {
+	reqSessionID := strings.TrimSpace(req.SessionID)
 	a.mu.Lock()
-	if existing, ok := a.sessions[agentKey]; ok {
-		if existing.key == poolKey && existing.isAlive() {
+	if existing, ok := a.sessions[slotKey]; ok {
+		if existing.key == poolKey && existing.isAlive() && (reqSessionID == "" || existing.sessionID == reqSessionID) {
 			a.mu.Unlock()
 			return existing, true, nil
 		}
-		// Config changed or process exited -> evict stale entry.
-		delete(a.sessions, agentKey)
+		// Config changed, session ID changed, or process exited -> evict stale entry.
+		delete(a.sessions, slotKey)
 		go existing.shutdown()
 	}
 	a.mu.Unlock()
@@ -541,10 +571,10 @@ func (a *ACPAdapter) acquireSession(
 	sess.sessionID = sessionID
 
 	a.mu.Lock()
-	if prev, ok := a.sessions[agentKey]; ok && prev != sess {
+	if prev, ok := a.sessions[slotKey]; ok && prev != sess {
 		go prev.shutdown()
 	}
-	a.sessions[agentKey] = sess
+	a.sessions[slotKey] = sess
 	a.mu.Unlock()
 
 	return sess, false, nil

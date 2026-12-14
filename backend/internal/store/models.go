@@ -120,6 +120,48 @@ type AgentModel struct {
 
 func (AgentModel) TableName() string { return "agents" }
 
+type DMSessionModel struct {
+	ID               string     `gorm:"primaryKey;type:text"`
+	TeamID           string     `gorm:"type:text;not null;index:idx_dm_sessions_team_agent"`
+	AgentID          string     `gorm:"type:text;not null;index:idx_dm_sessions_team_agent"`
+	Title            string     `gorm:"type:text;not null;default:''"`
+	RuntimeSessionID string     `gorm:"type:text;not null;default:''"`
+	CreatedAt        time.Time  `gorm:"not null"`
+	UpdatedAt        time.Time  `gorm:"not null"`
+	Team             TeamModel  `gorm:"foreignKey:TeamID;references:ID;constraint:OnDelete:CASCADE"`
+	Agent            AgentModel `gorm:"foreignKey:AgentID;references:ID;constraint:OnDelete:CASCADE"`
+}
+
+func (DMSessionModel) TableName() string { return "dm_sessions" }
+
+type GroupSessionModel struct {
+	ID        string         `gorm:"primaryKey;type:text"`
+	TeamID    string         `gorm:"type:text;not null;index:idx_group_sessions_team_group"`
+	GroupID   string         `gorm:"type:text;not null;index:idx_group_sessions_team_group"`
+	Title     string         `gorm:"type:text;not null;default:''"`
+	CreatedAt time.Time      `gorm:"not null"`
+	UpdatedAt time.Time      `gorm:"not null"`
+	Team      TeamModel      `gorm:"foreignKey:TeamID;references:ID;constraint:OnDelete:CASCADE"`
+	Group     ChatGroupModel `gorm:"foreignKey:GroupID;references:ID;constraint:OnDelete:CASCADE"`
+}
+
+func (GroupSessionModel) TableName() string { return "group_sessions" }
+
+// GroupSessionAgentModel binds an ATeam group session ID to each participating
+// agent's own runtime session ID.
+type GroupSessionAgentModel struct {
+	GroupSessionID   string            `gorm:"primaryKey;type:text;index:idx_group_session_agents_session"`
+	AgentID          string            `gorm:"primaryKey;type:text;index:idx_group_session_agents_agent"`
+	TeamID           string            `gorm:"type:text;not null;index:idx_group_session_agents_team"`
+	GroupID          string            `gorm:"type:text;not null;index:idx_group_session_agents_group"`
+	RuntimeSessionID string            `gorm:"type:text;not null;default:''"`
+	UpdatedAt        time.Time         `gorm:"not null"`
+	GroupSession     GroupSessionModel `gorm:"foreignKey:GroupSessionID;references:ID;constraint:OnDelete:CASCADE"`
+	Agent            AgentModel        `gorm:"foreignKey:AgentID;references:ID;constraint:OnDelete:CASCADE"`
+}
+
+func (GroupSessionAgentModel) TableName() string { return "group_session_agents" }
+
 type FileModel struct {
 	ID           string    `gorm:"primaryKey;type:text"`
 	TeamID       string    `gorm:"type:text;not null;index:idx_files_team"`
@@ -144,6 +186,8 @@ type MessageModel struct {
 	TeamID             string `gorm:"type:text;not null;uniqueIndex:idx_messages_team_seq;index:idx_messages_parent"`
 	Seq                int64  `gorm:"not null;uniqueIndex:idx_messages_team_seq"`
 	GroupID            string `gorm:"type:text;not null;default:'';index:idx_messages_group"`
+	GroupSessionID     string `gorm:"column:group_session_id;type:text;not null;default:'';index:idx_messages_group_session"`
+	DMSessionID        string `gorm:"column:dm_session_id;type:text;not null;default:'';index:idx_messages_dm_session"`
 	Project            string `gorm:"type:text;not null;default:'';index:idx_messages_project"`
 	SenderType         string `gorm:"type:text;not null"`
 	SenderID           string `gorm:"type:text;not null"`
@@ -402,6 +446,29 @@ func (m FileModel) toDomain() domain.ArtifactFile {
 	}
 }
 
+func (m DMSessionModel) toDomain() domain.DMSession {
+	return domain.DMSession{
+		ID:               m.ID,
+		TeamID:           m.TeamID,
+		AgentID:          m.AgentID,
+		Title:            m.Title,
+		RuntimeSessionID: m.RuntimeSessionID,
+		CreatedAt:        m.CreatedAt.UTC(),
+		UpdatedAt:        m.UpdatedAt.UTC(),
+	}
+}
+
+func (m GroupSessionModel) toDomain() domain.GroupSession {
+	return domain.GroupSession{
+		ID:        m.ID,
+		TeamID:    m.TeamID,
+		GroupID:   m.GroupID,
+		Title:     m.Title,
+		CreatedAt: m.CreatedAt.UTC(),
+		UpdatedAt: m.UpdatedAt.UTC(),
+	}
+}
+
 func (m MessageModel) toDomain() domain.Message {
 	var targetIDs []string
 	var fileIDs []string
@@ -414,6 +481,8 @@ func (m MessageModel) toDomain() domain.Message {
 		TeamID:         m.TeamID,
 		Seq:            m.Seq,
 		GroupID:        m.GroupID,
+		GroupSessionID: m.GroupSessionID,
+		DMSessionID:    m.DMSessionID,
 		Project:        m.Project,
 		SenderType:     m.SenderType,
 		SenderID:       m.SenderID,

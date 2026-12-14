@@ -73,6 +73,26 @@ export interface ChatGroup {
   updated_at: string;
 }
 
+export interface DMSession {
+  id: string;
+  team_id: string;
+  agent_id: string;
+  title: string;
+  runtime_session_id?: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface GroupSession {
+  id: string;
+  team_id: string;
+  group_id: string;
+  title: string;
+  agent_sessions?: Record<string, string>;
+  created_at: string;
+  updated_at: string;
+}
+
 export type RuntimeType = 'external' | 'claude_code' | 'codex' | 'acp' | 'custom_cmd';
 
 export interface Agent {
@@ -124,6 +144,8 @@ export interface AgentRun {
   message_id?: string;
   channel_type?: 'dm' | 'group' | 'room';
   group_id?: string;
+  group_session_id?: string;
+  dm_session_id?: string;
   project?: string;
   runtime_type: RuntimeType;
   status: 'queued' | 'running' | 'succeeded' | 'failed' | 'canceled';
@@ -314,6 +336,8 @@ export interface Message {
   team_id: string;
   seq: number;
   group_id?: string;
+  group_session_id?: string;
+  dm_session_id?: string;
   project?: string;
   sender_type: 'human' | 'agent' | 'system';
   sender_id: string;

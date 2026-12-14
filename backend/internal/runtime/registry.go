@@ -68,6 +68,20 @@ func (r *Registry) EvictAgent(agentID string) {
 	}
 }
 
+// EvictAgentSession discards cached process state for a single session scope of
+// an agent (e.g., "" for the shared room/group session or "dm:<id>" for a DM
+// session) without disturbing other sessions of the same agent.
+func (r *Registry) EvictAgentSession(agentID, sessionKey string) {
+	if agentID == "" {
+		return
+	}
+	for _, a := range r.adapters {
+		if evictor, ok := a.(interface{ EvictAgentSession(string, string) }); ok {
+			evictor.EvictAgentSession(agentID, sessionKey)
+		}
+	}
+}
+
 // Close shuts down any stateful adapters (such as persistent ACP process pools).
 func (r *Registry) Close() {
 	for _, a := range r.adapters {

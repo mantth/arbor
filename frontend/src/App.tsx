@@ -23,6 +23,7 @@ import {
   Moon,
   Languages,
   Menu,
+  MessageSquare,
   MoreHorizontal,
   Pencil,
   Trash2,
@@ -43,7 +44,7 @@ import {
   initDesktopBridge,
   setStoredToken,
 } from './api/client';
-import type { Agent, AgentRun, Approval, ArtifactFile, ChatGroup, HealthInfo, Message, Project, RunLogChunk, Team, TeamRole } from './types';
+import type { Agent, AgentRun, Approval, ArtifactFile, ChatGroup, DMSession, GroupSession, HealthInfo, Message, Project, RunLogChunk, Team, TeamRole } from './types';
 import { usePreferences } from './contexts/AppPreferencesContext';
 import { useConfirm } from './contexts/ConfirmContext';
 import { CollaborationFeed } from './components/CollaborationFeed';
@@ -133,7 +134,13 @@ export default function App() {
   const [selectedTeamId, setSelectedTeamId] = useState<string>('');
   const [activeTab, setActiveTab] = useState<Tab>('feed');
   const [dmAgentId, setDmAgentId] = useState<string | null>(null);
+  const [activeDmSessionId, setActiveDmSessionId] = useState<string | null>(null);
+  const [dmSessions, setDmSessions] = useState<DMSession[]>([]);
+  const [expandedDmAgents, setExpandedDmAgents] = useState<Record<string, boolean>>({});
   const [activeGroupId, setActiveGroupId] = useState<string | null>(null);
+  const [activeGroupSessionId, setActiveGroupSessionId] = useState<string | null>(null);
+  const [groupSessions, setGroupSessions] = useState<GroupSession[]>([]);
+  const [expandedGroupSessions, setExpandedGroupSessions] = useState<Record<string, boolean>>({});
   const [chatGroups, setChatGroups] = useState<ChatGroup[]>([]);
   const [chatRoomMessageCount, setChatRoomMessageCount] = useState(0);
   const [groupModalOpen, setGroupModalOpen] = useState(false);
@@ -214,9 +221,32 @@ export default function App() {
 
   const selectedTeam = teams.find((tm) => tm.id === selectedTeamId) || null;
   const dmAgent = dmAgentId ? agents.find((a) => a.id === dmAgentId) || null : null;
+  const activeAgentDmSessions = dmAgentId
+    ? dmSessions.filter((s) => s.agent_id === dmAgentId)
+    : [];
+  const activeDmSessionIndex = activeDmSessionId
+    ? activeAgentDmSessions.findIndex((s) => s.id === activeDmSessionId)
+    : -1;
+  const activeDmSession =
+    activeDmSessionIndex >= 0 ? activeAgentDmSessions[activeDmSessionIndex] : null;
+  const activeDmSessionLabel = activeDmSession
+    ? activeDmSession.title.trim() || t('dmSessionDefaultName', { n: activeDmSessionIndex + 1 })
+    : '';
   const selectedGroup = activeGroupId
     ? chatGroups.find((g) => g.id === activeGroupId) || null
     : null;
+  const activeGroupSessions = activeGroupId
+    ? groupSessions.filter((s) => s.group_id === activeGroupId)
+    : [];
+  const activeGroupSessionIndex = activeGroupSessionId
+    ? activeGroupSessions.findIndex((s) => s.id === activeGroupSessionId)
+    : -1;
+  const activeGroupSession =
+    activeGroupSessionIndex >= 0 ? activeGroupSessions[activeGroupSessionIndex] : null;
+  const activeGroupSessionLabel = activeGroupSession
+    ? activeGroupSession.title.trim() ||
+      t('dmSessionDefaultName', { n: activeGroupSessionIndex + 1 })
+    : '';
   const runningCount = runs.filter((r) => r.status === 'running').length;
   const activeGroup = chatGroups.find((g) => g.id === activeGroupId) ?? null;
   const activeDmAgent = agents.find((a) => a.id === dmAgentId) ?? null;
@@ -242,8 +272,20 @@ export default function App() {
   ];
   const fullHeightTab = activeTab === 'feed';
   const activeProfile = getActiveServerProfile();
-  const activeChannelRef = useRef<string | null>(null);
-  activeChannelRef.current = activeGroupId;
+  const activeChannelRef = useRef<{
+    groupId: string | null;
+    groupSessionId: string | null;
+    dmSessionId: string | null;
+  }>({
+    groupId: null,
+    groupSessionId: null,
+    dmSessionId: null,
+  });
+  activeChannelRef.current = {
+    groupId: activeGroupId,
+    groupSessionId: activeGroupSessionId,
+    dmSessionId: activeDmSessionId,
+  };
 
   useEffect(() => {
     if (isMobile) return;
@@ -395,7 +437,13 @@ export default function App() {
     }
     setSelectedTeamId(teamId);
     setDmAgentId(null);
+    setActiveDmSessionId(null);
+    setDmSessions([]);
+    setExpandedDmAgents({});
     setActiveGroupId(null);
+    setActiveGroupSessionId(null);
+    setGroupSessions([]);
+    setExpandedGroupSessions({});
     setActiveProjectKey('');
     setSidebarParams(null);
     setExpandedTeamId(teamId);
@@ -449,7 +497,9 @@ export default function App() {
     }
     if (!opts.preserveChannel) {
       setDmAgentId(null);
+      setActiveDmSessionId(null);
       setActiveGroupId(null);
+      setActiveGroupSessionId(null);
     }
     if (opts.openFeed) {
       setActiveTab('feed');
@@ -461,23 +511,158 @@ export default function App() {
     selectProject(project, { openFeed: true });
   };
 
-  const openChatChannel = (agentId: string | null) => {
+  const pickPreferredDmSessionId = (agentId: string, list: DMSession[]): string | null => {
+    const agentList = list.filter((s) => s.agent_id === agentId);
+    if (agentList.length === 0) return null;
+    const latest = agentList.reduce(
+      (best, cur) => (cur.updated_at > best.updated_at ? cur : best),
+      agentList[0],
+    );
+    return latest.id;
+  };
+
+  const pickPreferredGroupSessionId = (groupId: string, list: GroupSession[]): string | null => {
+    const gList = list.filter((s) => s.group_id === groupId);
+    if (gList.length === 0) return null;
+    const latest = gList.reduce(
+      (best, cur) => (cur.updated_at > best.updated_at ? cur : best),
+      gList[0],
+    );
+    return latest.id;
+  };
+
+  const openChatChannel = (agentId: string | null, sessionId?: string | null) => {
     setActiveTab('feed');
     setDmAgentId(agentId);
     setActiveGroupId(null);
+    setActiveGroupSessionId(null);
     setFeedExpanded(true);
     if (agentId) {
+      const agentList = dmSessions.filter((s) => s.agent_id === agentId);
+      if (sessionId !== undefined) {
+        setActiveDmSessionId(sessionId);
+      } else {
+        setActiveDmSessionId((prev) =>
+          prev && agentList.some((s) => s.id === prev)
+            ? prev
+            : pickPreferredDmSessionId(agentId, dmSessions),
+        );
+      }
+      if (agentList.length > 1) {
+        setExpandedDmAgents((prev) => ({ ...prev, [agentId]: true }));
+      }
       const agent = agents.find((a) => a.id === agentId);
       const project = agent?.project ? projects.find((p) => p.key === agent.project) : null;
       if (project) selectProject(project, { preserveChannel: true });
+    } else {
+      setActiveDmSessionId(null);
     }
   };
 
-  const openGroupChannel = (groupId: string) => {
+  const handleCreateDmSession = async (agentId: string) => {
+    if (!selectedTeamId) return;
+    try {
+      const created = await api.createDMSession(selectedTeamId, agentId);
+      const updated = await api.listDMSessions(selectedTeamId).catch(() => []);
+      setDmSessions(updated);
+      setExpandedDmAgents((prev) => ({ ...prev, [agentId]: true }));
+      setActiveTab('feed');
+      setDmAgentId(agentId);
+      setActiveGroupId(null);
+      setActiveGroupSessionId(null);
+      setActiveDmSessionId(created.id);
+      setFeedExpanded(true);
+      const agent = agents.find((a) => a.id === agentId);
+      const project = agent?.project ? projects.find((p) => p.key === agent.project) : null;
+      if (project) selectProject(project, { preserveChannel: true });
+      setError('');
+    } catch (err) {
+      setError((err as Error).message);
+    }
+  };
+
+  const handleDeleteDmSession = async (session: DMSession, label: string) => {
+    if (!selectedTeamId) return;
+    const confirmed = await confirmDialog({
+      title: t('dmSessionRemove'),
+      description: t('dmSessionRemoveConfirm', { name: label }),
+      confirmLabel: t('dmSessionRemoveBtn'),
+      tone: 'danger',
+    });
+    if (!confirmed) return;
+    try {
+      await api.deleteDMSession(selectedTeamId, session.id);
+      const remaining = dmSessions.filter((s) => s.id !== session.id);
+      setDmSessions(remaining);
+      if (activeDmSessionId === session.id) {
+        setActiveDmSessionId(pickPreferredDmSessionId(session.agent_id, remaining));
+      }
+      setError('');
+    } catch (err) {
+      setError((err as Error).message);
+    }
+  };
+
+  const openGroupChannel = (groupId: string, sessionId?: string | null) => {
     setActiveTab('feed');
     setDmAgentId(null);
+    setActiveDmSessionId(null);
     setActiveGroupId(groupId);
+    const gList = groupSessions.filter((s) => s.group_id === groupId);
+    if (sessionId !== undefined) {
+      setActiveGroupSessionId(sessionId);
+    } else {
+      setActiveGroupSessionId((prev) =>
+        prev && gList.some((s) => s.id === prev)
+          ? prev
+          : pickPreferredGroupSessionId(groupId, groupSessions),
+      );
+    }
+    if (gList.length > 1) {
+      setExpandedGroupSessions((prev) => ({ ...prev, [groupId]: true }));
+    }
     setFeedExpanded(true);
+  };
+
+  const handleCreateGroupSession = async (groupId: string) => {
+    if (!selectedTeamId) return;
+    try {
+      const created = await api.createGroupSession(selectedTeamId, groupId);
+      const updated = await api.listGroupSessions(selectedTeamId).catch(() => []);
+      setGroupSessions(updated);
+      setExpandedGroupSessions((prev) => ({ ...prev, [groupId]: true }));
+      setActiveTab('feed');
+      setDmAgentId(null);
+      setActiveDmSessionId(null);
+      setActiveGroupId(groupId);
+      setActiveGroupSessionId(created.id);
+      setFeedExpanded(true);
+      setError('');
+    } catch (err) {
+      setError((err as Error).message);
+    }
+  };
+
+  const handleDeleteGroupSession = async (session: GroupSession, label: string) => {
+    if (!selectedTeamId) return;
+    const confirmed = await confirmDialog({
+      title: t('dmSessionRemove'),
+      description: t('dmSessionRemoveConfirm', { name: label }),
+      confirmLabel: t('dmSessionRemoveBtn'),
+      tone: 'danger',
+    });
+    if (!confirmed) return;
+    try {
+      await api.deleteGroupSession(selectedTeamId, session.id);
+      const remaining = groupSessions.filter((s) => s.id !== session.id);
+      setGroupSessions(remaining);
+      if (activeGroupSessionId === session.id) {
+        setActiveGroupSessionId(pickPreferredGroupSessionId(session.group_id, remaining));
+      }
+      setError('');
+    } catch (err) {
+      setError((err as Error).message);
+    }
   };
 
   const openGroupSettings = (group: ChatGroup) => {
@@ -497,17 +682,49 @@ export default function App() {
   useEffect(() => {
     if (dmAgentId && agents.length > 0 && !agents.some((a) => a.id === dmAgentId)) {
       setDmAgentId(null);
+      setActiveDmSessionId(null);
     }
   }, [agents, dmAgentId]);
 
   useEffect(() => {
+    if (!dmAgentId) {
+      if (activeDmSessionId !== null) setActiveDmSessionId(null);
+      return;
+    }
+    const agentList = dmSessions.filter((s) => s.agent_id === dmAgentId);
+    if (agentList.length === 0) {
+      if (activeDmSessionId !== null) setActiveDmSessionId(null);
+      return;
+    }
+    if (!activeDmSessionId || !agentList.some((s) => s.id === activeDmSessionId)) {
+      setActiveDmSessionId(pickPreferredDmSessionId(dmAgentId, dmSessions));
+    }
+  }, [dmAgentId, dmSessions, activeDmSessionId]);
+
+  useEffect(() => {
     if (activeGroupId && !chatGroups.some((g) => g.id === activeGroupId)) {
       setActiveGroupId(null);
+      setActiveGroupSessionId(null);
     }
   }, [chatGroups, activeGroupId]);
 
   useEffect(() => {
-    if (activeGroupId) return;
+    if (!activeGroupId) {
+      if (activeGroupSessionId !== null) setActiveGroupSessionId(null);
+      return;
+    }
+    const gList = groupSessions.filter((s) => s.group_id === activeGroupId);
+    if (gList.length === 0) {
+      if (activeGroupSessionId !== null) setActiveGroupSessionId(null);
+      return;
+    }
+    if (!activeGroupSessionId || !gList.some((s) => s.id === activeGroupSessionId)) {
+      setActiveGroupSessionId(pickPreferredGroupSessionId(activeGroupId, groupSessions));
+    }
+  }, [activeGroupId, groupSessions, activeGroupSessionId]);
+
+  useEffect(() => {
+    if (activeGroupId || dmAgentId) return;
     setChatRoomMessageCount(
       messages.filter(
         (m) =>
@@ -516,7 +733,7 @@ export default function App() {
             !(m.target_type === 'human' || (m.sender_type === 'human' && m.target_type === 'agent'))),
       ).length,
     );
-  }, [messages, activeGroupId, activeProjectKey]);
+  }, [messages, activeGroupId, dmAgentId, activeProjectKey]);
 
   const loadTeams = useCallback(async () => {
     try {
@@ -537,10 +754,12 @@ export default function App() {
     if (!teamId) return;
     setLoading(true);
     try {
-      const [ag, rl, groups, ps, ap, fl, rn] = await Promise.all([
+      const [ag, rl, groups, gss, dms, ps, ap, fl, rn] = await Promise.all([
         api.listAgents(teamId),
         api.listRoles(teamId).catch(() => []),
         api.listChatGroups(teamId).catch(() => []),
+        api.listGroupSessions(teamId).catch(() => []),
+        api.listDMSessions(teamId).catch(() => []),
         api.listProjects(teamId).catch(() => []),
         api.listApprovals(teamId, 'all'),
         api.listFiles(teamId),
@@ -549,6 +768,8 @@ export default function App() {
       setAgents(ag);
       setRoles(rl);
       setChatGroups(groups);
+      setGroupSessions(gss);
+      setDmSessions(dms);
       setProjects(ps);
       setActiveProjectKey((prev) => {
         if (prev && ps.some((p) => p.key === prev)) return prev;
@@ -573,12 +794,20 @@ export default function App() {
   }, []);
 
   const loadChannelMessages = useCallback(
-    async (teamId: string, groupId: string | null, reset = false) => {
+    async (
+      teamId: string,
+      groupId: string | null,
+      groupSessionId: string | null = null,
+      dmSessionId: string | null = null,
+      reset = false,
+    ) => {
       if (!teamId) return;
       try {
         const ms = await api.listMessages(teamId, {
           limit: messagePageSize,
           group_id: groupId || undefined,
+          group_session_id: groupId && groupSessionId ? groupSessionId : undefined,
+          dm_session_id: !groupId && dmSessionId ? dmSessionId : undefined,
           project: activeProjectKey || undefined,
         });
         setMessages((prev) => {
@@ -615,6 +844,9 @@ export default function App() {
         before_seq: oldestSeq,
         limit: messagePageSize,
         group_id: activeGroupId || undefined,
+        group_session_id:
+          activeGroupId && activeGroupSessionId ? activeGroupSessionId : undefined,
+        dm_session_id: !activeGroupId && activeDmSessionId ? activeDmSessionId : undefined,
         project: activeProjectKey || undefined,
       });
       setHasMoreMessages(older.length >= messagePageSize);
@@ -631,7 +863,17 @@ export default function App() {
     } finally {
       setLoadingOlderMessages(false);
     }
-  }, [selectedTeamId, loadingOlderMessages, hasMoreMessages, messages, messagePageSize, activeGroupId, activeProjectKey]);
+  }, [
+    selectedTeamId,
+    loadingOlderMessages,
+    hasMoreMessages,
+    messages,
+    messagePageSize,
+    activeGroupId,
+    activeGroupSessionId,
+    activeDmSessionId,
+    activeProjectKey,
+  ]);
 
   const loadMoreRuns = useCallback(async () => {
     if (!selectedTeamId || loadingMoreRuns || !runsHasMore) return;
@@ -659,6 +901,12 @@ export default function App() {
     setAgents([]);
     setRoles([]);
     setChatGroups([]);
+    setGroupSessions([]);
+    setActiveGroupSessionId(null);
+    setExpandedGroupSessions({});
+    setDmSessions([]);
+    setActiveDmSessionId(null);
+    setExpandedDmAgents({});
     setProjects([]);
     setActiveProjectKey('');
     setProjectModalOpen(false);
@@ -717,7 +965,12 @@ export default function App() {
           return;
         }
         loadTeamData(selectedTeamId);
-        void loadChannelMessagesRef.current(selectedTeamId, activeChannelRef.current);
+        void loadChannelMessagesRef.current(
+          selectedTeamId,
+          activeChannelRef.current.groupId,
+          activeChannelRef.current.groupSessionId,
+          activeChannelRef.current.dmSessionId,
+        );
         loadTeams();
       });
       ws.onopen = () => setWsConnected(true);
@@ -745,8 +998,14 @@ export default function App() {
     setMessages([]);
     setHasMoreMessages(false);
     setLoadingOlderMessages(false);
-    void loadChannelMessages(selectedTeamId, activeGroupId, true);
-  }, [selectedTeamId, activeGroupId, loadChannelMessages]);
+    void loadChannelMessages(
+      selectedTeamId,
+      activeGroupId,
+      activeGroupSessionId,
+      activeDmSessionId,
+      true,
+    );
+  }, [selectedTeamId, activeGroupId, activeGroupSessionId, activeDmSessionId, loadChannelMessages]);
 
   const handleTeamSaved = (team: Team) => {
     const wasEditing = Boolean(editingTeam);
@@ -786,7 +1045,11 @@ export default function App() {
       if (selectedTeamId === team.id) {
         setSelectedTeamId('');
         setDmAgentId(null);
+        setActiveDmSessionId(null);
+        setDmSessions([]);
         setActiveGroupId(null);
+        setActiveGroupSessionId(null);
+        setGroupSessions([]);
         setActiveProjectKey('');
         setSidebarParams(null);
       }
@@ -807,9 +1070,22 @@ export default function App() {
     loadTeams();
     if (selectedTeamId) {
       loadTeamData(selectedTeamId);
-      void loadChannelMessages(selectedTeamId, activeGroupId);
+      void loadChannelMessages(
+        selectedTeamId,
+        activeGroupId,
+        activeGroupSessionId,
+        activeDmSessionId,
+      );
     }
-  }, [loadTeams, loadTeamData, loadChannelMessages, selectedTeamId, activeGroupId]);
+  }, [
+    loadTeams,
+    loadTeamData,
+    loadChannelMessages,
+    selectedTeamId,
+    activeGroupId,
+    activeGroupSessionId,
+    activeDmSessionId,
+  ]);
 
   const handleGroupSaved = (group: ChatGroup) => {
     const wasEditing = Boolean(editingGroup);
@@ -1068,25 +1344,59 @@ export default function App() {
                               {t('navGroups')}
                             </div>
                             {projectGroups.map((group) => {
+                              const gSessions = groupSessions.filter(
+                                (s) => s.group_id === group.id,
+                              );
+                              const hasMultiple = gSessions.length > 1;
                               const groupActive = activeTab === 'feed' && activeGroupId === group.id;
                               return (
-                                <button
-                                  key={group.id}
-                                  type="button"
-                                  role="menuitem"
-                                  onClick={() => {
-                                    openGroupChannel(group.id);
-                                    setQuickChannelSwitcherOpen(false);
-                                  }}
-                                  className={quickChannelItemClass(groupActive)}
-                                >
-                                  <Users className="h-3.5 w-3.5 shrink-0" />
-                                  <span className="min-w-0 flex-1 truncate">{group.name}</span>
-                                  <span className="font-mono text-[10px] opacity-60">
-                                    {group.member_agent_ids.length}
-                                  </span>
-                                  {groupActive && <Check className="h-3 w-3 shrink-0" />}
-                                </button>
+                                <div key={group.id}>
+                                  <button
+                                    type="button"
+                                    role="menuitem"
+                                    onClick={() => {
+                                      openGroupChannel(group.id);
+                                      setQuickChannelSwitcherOpen(false);
+                                    }}
+                                    className={quickChannelItemClass(groupActive && !hasMultiple)}
+                                  >
+                                    <Users className="h-3.5 w-3.5 shrink-0" />
+                                    <span className="min-w-0 flex-1 truncate">{group.name}</span>
+                                    <span className="font-mono text-[10px] opacity-60">
+                                      {group.member_agent_ids.length}
+                                    </span>
+                                    {groupActive && !hasMultiple && (
+                                      <Check className="h-3 w-3 shrink-0" />
+                                    )}
+                                  </button>
+                                  {hasMultiple && (
+                                    <div className="ml-3 mt-0.5 space-y-0.5 border-l border-slate-200 pl-1.5 dark:border-slate-800">
+                                      {gSessions.map((sess, idx) => {
+                                        const label =
+                                          sess.title.trim() ||
+                                          t('dmSessionDefaultName', { n: idx + 1 });
+                                        const sessActive =
+                                          groupActive && activeGroupSessionId === sess.id;
+                                        return (
+                                          <button
+                                            key={sess.id}
+                                            type="button"
+                                            role="menuitem"
+                                            onClick={() => {
+                                              openGroupChannel(group.id, sess.id);
+                                              setQuickChannelSwitcherOpen(false);
+                                            }}
+                                            className={quickChannelItemClass(sessActive)}
+                                          >
+                                            <MessageSquare className="h-3 w-3 shrink-0 opacity-70" />
+                                            <span className="min-w-0 flex-1 truncate">{label}</span>
+                                            {sessActive && <Check className="h-3 w-3 shrink-0" />}
+                                          </button>
+                                        );
+                                      })}
+                                    </div>
+                                  )}
+                                </div>
                               );
                             })}
                           </>
@@ -1098,28 +1408,62 @@ export default function App() {
                               {t('navDirectMessages')}
                             </div>
                             {activeProjectAgents.map((agent) => {
+                              const agentSessions = dmSessions.filter(
+                                (s) => s.agent_id === agent.id,
+                              );
+                              const hasMultiple = agentSessions.length > 1;
                               const dmActive = activeTab === 'feed' && dmAgentId === agent.id;
                               return (
-                                <button
-                                  key={agent.id}
-                                  type="button"
-                                  role="menuitem"
-                                  onClick={() => {
-                                    openChatChannel(agent.id);
-                                    setQuickChannelSwitcherOpen(false);
-                                  }}
-                                  className={quickChannelItemClass(dmActive)}
-                                >
-                                  <EntityAvatar
-                                    id={agent.id}
-                                    name={agent.name}
-                                    role={agent.role}
-                                    online={agent.online}
-                                    size="xs"
-                                  />
-                                  <span className="min-w-0 flex-1 truncate">{agent.name}</span>
-                                  {dmActive && <Check className="h-3 w-3 shrink-0" />}
-                                </button>
+                                <div key={agent.id}>
+                                  <button
+                                    type="button"
+                                    role="menuitem"
+                                    onClick={() => {
+                                      openChatChannel(agent.id);
+                                      setQuickChannelSwitcherOpen(false);
+                                    }}
+                                    className={quickChannelItemClass(dmActive && !hasMultiple)}
+                                  >
+                                    <EntityAvatar
+                                      id={agent.id}
+                                      name={agent.name}
+                                      role={agent.role}
+                                      online={agent.online}
+                                      size="xs"
+                                    />
+                                    <span className="min-w-0 flex-1 truncate">{agent.name}</span>
+                                    {dmActive && !hasMultiple && (
+                                      <Check className="h-3 w-3 shrink-0" />
+                                    )}
+                                  </button>
+                                  {hasMultiple && (
+                                    <div className="ml-3 mt-0.5 space-y-0.5 border-l border-slate-200 pl-1.5 dark:border-slate-800">
+                                      {agentSessions.map((sess, idx) => {
+                                        const label =
+                                          sess.title.trim() ||
+                                          t('dmSessionDefaultName', { n: idx + 1 });
+                                        const sessActive =
+                                          dmActive && activeDmSessionId === sess.id;
+                                        return (
+                                          <button
+                                            key={sess.id}
+                                            type="button"
+                                            role="menuitem"
+                                            onClick={() => {
+                                              openChatChannel(agent.id, sess.id);
+                                              setQuickChannelSwitcherOpen(false);
+                                            }}
+                                            className={quickChannelItemClass(sessActive)}
+                                          >
+                                            <MessageSquare className="h-3 w-3 shrink-0 opacity-70" />
+                                            <span className="min-w-0 flex-1 truncate">{label}</span>
+                                            {sessActive && <Check className="h-3 w-3 shrink-0" />}
+                                          </button>
+                                        );
+                                      })}
+                                    </div>
+                                  )}
+                                </div>
                               );
                             })}
                           </>
@@ -1540,36 +1884,174 @@ export default function App() {
                                       </button>
                                     </div>
 
-                                    {rowGroups.map((group) => (
-                                      <button
-                                        key={group.id}
-                                        type="button"
-                                        onClick={() => {
-                                          if (!projectActive) {
-                                            selectProject(project, { preserveChannel: true });
-                                          }
-                                          openGroupChannel(group.id);
-                                        }}
-                                        title={
-                                          lang === 'zh'
-                                            ? `打开群聊 ${group.name}`
-                                            : `Open group chat ${group.name}`
-                                        }
-                                        className={teamNavItemClass(
-                                          activeTab === 'feed' &&
-                                            projectActive &&
-                                            activeGroupId === group.id,
-                                        )}
-                                      >
-                                        <span className="flex min-w-0 items-center gap-2">
-                                          <Users className="h-3 w-3 shrink-0" />
-                                          <span className="truncate">{group.name}</span>
-                                        </span>
-                                        <span className="font-mono text-[10px] opacity-70">
-                                          {group.member_agent_ids.length}
-                                        </span>
-                                      </button>
-                                    ))}
+                                    {rowGroups.map((group) => {
+                                      const gSessions = groupSessions.filter(
+                                        (s) => s.group_id === group.id,
+                                      );
+                                      const hasMultipleSessions = gSessions.length > 1;
+                                      const isGroupActive =
+                                        activeTab === 'feed' &&
+                                        projectActive &&
+                                        activeGroupId === group.id;
+                                      const isExpanded =
+                                        hasMultipleSessions &&
+                                        (expandedGroupSessions[group.id] ?? isGroupActive);
+
+                                      return (
+                                        <div key={group.id} className="group/grp">
+                                          <div className="relative flex items-center">
+                                            <button
+                                              type="button"
+                                              onClick={() => {
+                                                if (!projectActive) {
+                                                  selectProject(project, { preserveChannel: true });
+                                                }
+                                                if (hasMultipleSessions && isGroupActive) {
+                                                  setExpandedGroupSessions((prev) => ({
+                                                    ...prev,
+                                                    [group.id]: !isExpanded,
+                                                  }));
+                                                  return;
+                                                }
+                                                openGroupChannel(group.id);
+                                              }}
+                                              title={
+                                                lang === 'zh'
+                                                  ? `打开群聊 ${group.name}`
+                                                  : `Open group chat ${group.name}`
+                                              }
+                                              className={`${
+                                                hasMultipleSessions
+                                                  ? projectNavItemClass(isGroupActive)
+                                                  : teamNavItemClass(isGroupActive)
+                                              } ${hasMultipleSessions ? 'pr-12' : 'pr-7'}`}
+                                            >
+                                              <span className="flex min-w-0 items-center gap-2">
+                                                <Users className="h-3 w-3 shrink-0" />
+                                                <span className="truncate">{group.name}</span>
+                                              </span>
+                                              <span className="font-mono text-[10px] opacity-70 transition group-hover/grp:opacity-0">
+                                                {group.member_agent_ids.length}
+                                              </span>
+                                            </button>
+                                            <div className="absolute right-1.5 flex items-center gap-0.5">
+                                              <button
+                                                type="button"
+                                                onClick={(e) => {
+                                                  e.stopPropagation();
+                                                  if (!projectActive) {
+                                                    selectProject(project, {
+                                                      preserveChannel: true,
+                                                    });
+                                                  }
+                                                  void handleCreateGroupSession(group.id);
+                                                }}
+                                                title={t('groupNewSession')}
+                                                aria-label={t('groupNewSession')}
+                                                className={`inline-flex h-5 w-5 items-center justify-center rounded transition ${
+                                                  isGroupActive && !hasMultipleSessions
+                                                    ? 'text-white/80 opacity-0 hover:bg-white/15 hover:text-white group-hover/grp:opacity-100 focus:opacity-100'
+                                                    : 'text-slate-400 opacity-0 hover:bg-white hover:text-indigo-600 group-hover/grp:opacity-100 focus:opacity-100 dark:hover:bg-slate-800 dark:hover:text-indigo-400'
+                                                }`}
+                                              >
+                                                <Plus className="h-3 w-3" />
+                                              </button>
+                                              {hasMultipleSessions && (
+                                                <button
+                                                  type="button"
+                                                  onClick={(e) => {
+                                                    e.stopPropagation();
+                                                    setExpandedGroupSessions((prev) => ({
+                                                      ...prev,
+                                                      [group.id]: !isExpanded,
+                                                    }));
+                                                  }}
+                                                  title={
+                                                    isExpanded
+                                                      ? t('groupSessionCollapse')
+                                                      : t('groupSessionExpand')
+                                                  }
+                                                  aria-label={
+                                                    isExpanded
+                                                      ? t('groupSessionCollapse')
+                                                      : t('groupSessionExpand')
+                                                  }
+                                                  className="inline-flex h-5 w-5 items-center justify-center rounded text-slate-400 transition hover:bg-white hover:text-slate-600 dark:hover:bg-slate-800 dark:hover:text-slate-200"
+                                                >
+                                                  <ChevronDown
+                                                    className={`h-3 w-3 transition-transform duration-200 ${
+                                                      isExpanded ? 'rotate-0' : '-rotate-90'
+                                                    }`}
+                                                  />
+                                                </button>
+                                              )}
+                                            </div>
+                                          </div>
+
+                                          {hasMultipleSessions && (
+                                            <Collapsible
+                                              open={isExpanded}
+                                              className="ml-2 mt-0.5"
+                                            >
+                                              <div className="space-y-0.5 border-l border-slate-200 pl-2 dark:border-slate-800">
+                                                {gSessions.map((sess, idx) => {
+                                                  const label =
+                                                    sess.title.trim() ||
+                                                    t('dmSessionDefaultName', { n: idx + 1 });
+                                                  const sessActive =
+                                                    isGroupActive &&
+                                                    activeGroupSessionId === sess.id;
+                                                  return (
+                                                    <div
+                                                      key={sess.id}
+                                                      className="group/grpsess relative flex items-center"
+                                                    >
+                                                      <button
+                                                        type="button"
+                                                        onClick={() => {
+                                                          if (!projectActive) {
+                                                            selectProject(project, {
+                                                              preserveChannel: true,
+                                                            });
+                                                          }
+                                                          openGroupChannel(group.id, sess.id);
+                                                        }}
+                                                        title={label}
+                                                        className={`${teamNavItemClass(sessActive)} py-1.5 pr-7 text-[11px]`}
+                                                      >
+                                                        <span className="flex min-w-0 items-center gap-1.5">
+                                                          <MessageSquare className="h-3 w-3 shrink-0 opacity-75" />
+                                                          <span className="truncate">{label}</span>
+                                                        </span>
+                                                      </button>
+                                                      <button
+                                                        type="button"
+                                                        onClick={(e) => {
+                                                          e.stopPropagation();
+                                                          void handleDeleteGroupSession(
+                                                            sess,
+                                                            label,
+                                                          );
+                                                        }}
+                                                        title={t('dmSessionRemove')}
+                                                        aria-label={t('dmSessionRemove')}
+                                                        className={`absolute right-1.5 inline-flex h-5 w-5 items-center justify-center rounded opacity-0 transition group-hover/grpsess:opacity-100 focus:opacity-100 ${
+                                                          sessActive
+                                                            ? 'text-white/80 hover:bg-white/15 hover:text-white'
+                                                            : 'text-slate-400 hover:bg-rose-50 hover:text-rose-600 dark:hover:bg-rose-950/60 dark:hover:text-rose-400'
+                                                        }`}
+                                                      >
+                                                        <Trash2 className="h-3 w-3" />
+                                                      </button>
+                                                    </div>
+                                                  );
+                                                })}
+                                              </div>
+                                            </Collapsible>
+                                          )}
+                                        </div>
+                                      );
+                                    })}
 
                                     {rowGroups.length === 0 && (
                                       <>
@@ -1585,36 +2067,168 @@ export default function App() {
                                         <div className="px-2.5 pb-0.5 pt-1.5 text-[10px] font-semibold uppercase tracking-wider text-slate-400 dark:text-slate-500">
                                           {t('navDirectMessages')}
                                         </div>
-                                        {rowAgents.map((agent) => (
-                                          <button
-                                            key={agent.id}
-                                            type="button"
-                                            onClick={() => openChatChannel(agent.id)}
-                                            title={
-                                              lang === 'zh'
-                                                ? `与 ${agent.name} 私聊（${agent.online ? '在线' : '离线'}）`
-                                                : `Chat privately with ${agent.name} (${
-                                                    agent.online ? 'online' : 'offline'
-                                                  })`
-                                            }
-                                            className={teamNavItemClass(
-                                              activeTab === 'feed' &&
-                                                projectActive &&
-                                                dmAgentId === agent.id,
-                                            )}
-                                          >
-                                            <span className="flex min-w-0 items-center gap-2">
-                                              <EntityAvatar
-                                                id={agent.id}
-                                                name={agent.name}
-                                                role={agent.role}
-                                                online={agent.online}
-                                                size="xs"
-                                              />
-                                              <span className="truncate">{agent.name}</span>
-                                            </span>
-                                          </button>
-                                        ))}
+                                        {rowAgents.map((agent) => {
+                                          const agentSessions = dmSessions.filter(
+                                            (s) => s.agent_id === agent.id,
+                                          );
+                                          const hasMultipleSessions = agentSessions.length > 1;
+                                          const isAgentDmActive =
+                                            activeTab === 'feed' &&
+                                            projectActive &&
+                                            dmAgentId === agent.id;
+                                          const isExpanded =
+                                            hasMultipleSessions &&
+                                            (expandedDmAgents[agent.id] ?? isAgentDmActive);
+
+                                          return (
+                                            <div key={agent.id} className="group/dm">
+                                              <div className="relative flex items-center">
+                                                <button
+                                                  type="button"
+                                                  onClick={() => {
+                                                    if (hasMultipleSessions && isAgentDmActive) {
+                                                      setExpandedDmAgents((prev) => ({
+                                                        ...prev,
+                                                        [agent.id]: !isExpanded,
+                                                      }));
+                                                      return;
+                                                    }
+                                                    openChatChannel(agent.id);
+                                                  }}
+                                                  title={
+                                                    lang === 'zh'
+                                                      ? `与 ${agent.name} 私聊（${agent.online ? '在线' : '离线'}）`
+                                                      : `Chat privately with ${agent.name} (${
+                                                          agent.online ? 'online' : 'offline'
+                                                        })`
+                                                  }
+                                                  className={`${
+                                                    hasMultipleSessions
+                                                      ? projectNavItemClass(isAgentDmActive)
+                                                      : teamNavItemClass(isAgentDmActive)
+                                                  } ${hasMultipleSessions ? 'pr-12' : 'pr-7'}`}
+                                                >
+                                                  <span className="flex min-w-0 items-center gap-2">
+                                                    <EntityAvatar
+                                                      id={agent.id}
+                                                      name={agent.name}
+                                                      role={agent.role}
+                                                      online={agent.online}
+                                                      size="xs"
+                                                    />
+                                                    <span className="truncate">{agent.name}</span>
+                                                  </span>
+                                                </button>
+                                                <div className="absolute right-1.5 flex items-center gap-0.5">
+                                                  <button
+                                                    type="button"
+                                                    onClick={(e) => {
+                                                      e.stopPropagation();
+                                                      void handleCreateDmSession(agent.id);
+                                                    }}
+                                                    title={t('dmNewSession')}
+                                                    aria-label={t('dmNewSession')}
+                                                    className={`inline-flex h-5 w-5 items-center justify-center rounded transition ${
+                                                      isAgentDmActive && !hasMultipleSessions
+                                                        ? 'text-white/80 opacity-0 hover:bg-white/15 hover:text-white group-hover/dm:opacity-100 focus:opacity-100'
+                                                        : 'text-slate-400 opacity-0 hover:bg-white hover:text-indigo-600 group-hover/dm:opacity-100 focus:opacity-100 dark:hover:bg-slate-800 dark:hover:text-indigo-400'
+                                                    }`}
+                                                  >
+                                                    <Plus className="h-3 w-3" />
+                                                  </button>
+                                                  {hasMultipleSessions && (
+                                                    <button
+                                                      type="button"
+                                                      onClick={(e) => {
+                                                        e.stopPropagation();
+                                                        setExpandedDmAgents((prev) => ({
+                                                          ...prev,
+                                                          [agent.id]: !isExpanded,
+                                                        }));
+                                                      }}
+                                                      title={
+                                                        isExpanded
+                                                          ? t('dmSessionCollapse')
+                                                          : t('dmSessionExpand')
+                                                      }
+                                                      aria-label={
+                                                        isExpanded
+                                                          ? t('dmSessionCollapse')
+                                                          : t('dmSessionExpand')
+                                                      }
+                                                      className="inline-flex h-5 w-5 items-center justify-center rounded text-slate-400 transition hover:bg-white hover:text-slate-600 dark:hover:bg-slate-800 dark:hover:text-slate-200"
+                                                    >
+                                                      <ChevronDown
+                                                        className={`h-3 w-3 transition-transform duration-200 ${
+                                                          isExpanded ? 'rotate-0' : '-rotate-90'
+                                                        }`}
+                                                      />
+                                                    </button>
+                                                  )}
+                                                </div>
+                                              </div>
+
+                                              {hasMultipleSessions && (
+                                                <Collapsible
+                                                  open={isExpanded}
+                                                  className="ml-2 mt-0.5"
+                                                >
+                                                  <div className="space-y-0.5 border-l border-slate-200 pl-2 dark:border-slate-800">
+                                                    {agentSessions.map((sess, idx) => {
+                                                      const label =
+                                                        sess.title.trim() ||
+                                                        t('dmSessionDefaultName', { n: idx + 1 });
+                                                      const sessActive =
+                                                        isAgentDmActive &&
+                                                        activeDmSessionId === sess.id;
+                                                      return (
+                                                        <div
+                                                          key={sess.id}
+                                                          className="group/dmsess relative flex items-center"
+                                                        >
+                                                          <button
+                                                            type="button"
+                                                            onClick={() =>
+                                                              openChatChannel(agent.id, sess.id)
+                                                            }
+                                                            title={label}
+                                                            className={`${teamNavItemClass(sessActive)} py-1.5 pr-7 text-[11px]`}
+                                                          >
+                                                            <span className="flex min-w-0 items-center gap-1.5">
+                                                              <MessageSquare className="h-3 w-3 shrink-0 opacity-75" />
+                                                              <span className="truncate">
+                                                                {label}
+                                                              </span>
+                                                            </span>
+                                                          </button>
+                                                          <button
+                                                            type="button"
+                                                            onClick={(e) => {
+                                                              e.stopPropagation();
+                                                              void handleDeleteDmSession(
+                                                                sess,
+                                                                label,
+                                                              );
+                                                            }}
+                                                            title={t('dmSessionRemove')}
+                                                            aria-label={t('dmSessionRemove')}
+                                                            className={`absolute right-1.5 inline-flex h-5 w-5 items-center justify-center rounded opacity-0 transition group-hover/dmsess:opacity-100 focus:opacity-100 ${
+                                                              sessActive
+                                                                ? 'text-white/80 hover:bg-white/15 hover:text-white'
+                                                                : 'text-slate-400 hover:bg-rose-50 hover:text-rose-600 dark:hover:bg-rose-950/60 dark:hover:text-rose-400'
+                                                            }`}
+                                                          >
+                                                            <Trash2 className="h-3 w-3" />
+                                                          </button>
+                                                        </div>
+                                                      );
+                                                    })}
+                                                  </div>
+                                                </Collapsible>
+                                              )}
+                                            </div>
+                                          );
+                                        })}
                                       </>
                                     )}
                                   </div>
@@ -2044,7 +2658,13 @@ export default function App() {
                         runs={runs}
                         liveLogs={liveLogs}
                         dmAgent={dmAgent}
+                        dmSession={activeDmSession}
+                        dmSessionLabel={activeDmSessionLabel}
+                        dmSessionCount={activeAgentDmSessions.length}
                         group={selectedGroup}
+                        groupSession={activeGroupSession}
+                        groupSessionLabel={activeGroupSessionLabel}
+                        groupSessionCount={activeGroupSessions.length}
                         projects={projects}
                         activeProject={activeProject}
                         onSelectProject={openProjectChat}
@@ -2052,6 +2672,12 @@ export default function App() {
                         loadingOlderMessages={loadingOlderMessages}
                         onLoadOlder={loadOlderMessages}
                         onOpenDm={openChatChannel}
+                        onCreateDmSession={(agentId) => {
+                          void handleCreateDmSession(agentId);
+                        }}
+                        onCreateGroupSession={(groupId) => {
+                          void handleCreateGroupSession(groupId);
+                        }}
                         onEditGroup={openGroupSettings}
                         onRefresh={refreshAll}
                       />
@@ -2199,9 +2825,13 @@ export default function App() {
           onClose={() => setChatTargetSheetOpen(false)}
           project={activeProject}
           groups={projectGroups}
+          groupSessions={groupSessions}
           agents={activeProjectAgents}
+          dmSessions={dmSessions}
           activeGroupId={activeGroupId}
+          activeGroupSessionId={activeGroupSessionId}
           dmAgentId={dmAgentId}
+          activeDmSessionId={activeDmSessionId}
           onOpenChatroom={() => {
             if (activeProject) {
               openProjectChat(activeProject);
@@ -2210,13 +2840,27 @@ export default function App() {
             }
             setChatTargetSheetOpen(false);
           }}
-          onOpenGroup={(groupId) => {
-            openGroupChannel(groupId);
+          onOpenGroup={(groupId, sessionId) => {
+            openGroupChannel(groupId, sessionId);
             setChatTargetSheetOpen(false);
           }}
-          onOpenAgent={(agentId) => {
-            openChatChannel(agentId);
+          onCreateGroupSession={(groupId) => {
+            void handleCreateGroupSession(groupId);
             setChatTargetSheetOpen(false);
+          }}
+          onDeleteGroupSession={(session, label) => {
+            void handleDeleteGroupSession(session, label);
+          }}
+          onOpenAgent={(agentId, sessionId) => {
+            openChatChannel(agentId, sessionId);
+            setChatTargetSheetOpen(false);
+          }}
+          onCreateDmSession={(agentId) => {
+            void handleCreateDmSession(agentId);
+            setChatTargetSheetOpen(false);
+          }}
+          onDeleteDmSession={(session, label) => {
+            void handleDeleteDmSession(session, label);
           }}
         />
       )}

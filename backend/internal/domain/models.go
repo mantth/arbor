@@ -269,15 +269,43 @@ const (
 	RunChannelRoom  = "room"
 )
 
+// DMSession is an ATeam-side private conversation thread with a single agent.
+// Deleting it removes it from ATeam's sidebar only; any session state stored on
+// the agent runtime side is left untouched.
+type DMSession struct {
+	ID               string    `json:"id"`
+	TeamID           string    `json:"team_id"`
+	AgentID          string    `json:"agent_id"`
+	Title            string    `json:"title"`
+	RuntimeSessionID string    `json:"runtime_session_id,omitempty"`
+	CreatedAt        time.Time `json:"created_at"`
+	UpdatedAt        time.Time `json:"updated_at"`
+}
+
+// GroupSession is an ATeam-side conversation thread inside a chat group.
+// Each participating agent maps this session ID to its own runtime session ID.
+// Deleting it removes it from ATeam's sidebar only; agent-side sessions remain untouched.
+type GroupSession struct {
+	ID            string            `json:"id"`
+	TeamID        string            `json:"team_id"`
+	GroupID       string            `json:"group_id"`
+	Title         string            `json:"title"`
+	AgentSessions map[string]string `json:"agent_sessions,omitempty"`
+	CreatedAt     time.Time         `json:"created_at"`
+	UpdatedAt     time.Time         `json:"updated_at"`
+}
+
 type AgentRun struct {
-	ID           string     `json:"id"`
-	TeamID       string     `json:"team_id"`
-	AgentID      string     `json:"agent_id"`
-	AgentName    string     `json:"agent_name,omitempty"`
-	DeliveryID   string     `json:"delivery_id,omitempty"`
-	MessageID    string     `json:"message_id,omitempty"`
-	ChannelType  string     `json:"channel_type,omitempty"`
-	GroupID      string     `json:"group_id,omitempty"`
+	ID             string     `json:"id"`
+	TeamID         string     `json:"team_id"`
+	AgentID        string     `json:"agent_id"`
+	AgentName      string     `json:"agent_name,omitempty"`
+	DeliveryID     string     `json:"delivery_id,omitempty"`
+	MessageID      string     `json:"message_id,omitempty"`
+	ChannelType    string     `json:"channel_type,omitempty"`
+	GroupID        string     `json:"group_id,omitempty"`
+	GroupSessionID string     `json:"group_session_id,omitempty"`
+	DMSessionID    string     `json:"dm_session_id,omitempty"`
 	Project      string     `json:"project,omitempty"`
 	RuntimeType  string     `json:"runtime_type"`
 	Status       string     `json:"status"`
@@ -444,6 +472,8 @@ type Message struct {
 	TeamID         string         `json:"team_id"`
 	Seq            int64          `json:"seq"`
 	GroupID        string         `json:"group_id,omitempty"`
+	GroupSessionID string         `json:"group_session_id,omitempty"`
+	DMSessionID    string         `json:"dm_session_id,omitempty"`
 	Project        string         `json:"project,omitempty"`
 	SenderType     string         `json:"sender_type"`
 	SenderID       string         `json:"sender_id"`

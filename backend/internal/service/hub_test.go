@@ -2276,3 +2276,262 @@ func TestProjectsDriveDefaultAndCrossProjectCollaboration(t *testing.T) {
 		t.Fatalf("expected unknown project to be rejected, got %v", err)
 	}
 }
+
+func TestMultipleDMSessionsLifecycleAndIsolation(t *testing.T) {
+	ctx := context.Background()
+	hub, cleanup := setupTestHub(t, filepath.Join(t.TempDir(), "dm-sessions.db"))
+	defer cleanup()
+
+	team, err := hub.CreateTeam(ctx, humanActor(), service.CreateTeamInput{Name: "DM Team", Slug: "dm-team"})
+	if err != nil {
+		t.Fatalf("create team: %v", err)
+	}
+	alice, err := hub.CreateAgent(ctx, humanActor(), team.ID, service.CreateAgentInput{
+		Name:         "alice",
+		Role:         domain.RoleDeveloper,
+		ApprovalMode: domain.ApprovalModeAuto,
+	})
+	if err != nil {
+		t.Fatalf("create alice: %v", err)
+	}
+	// Seed shared agent session ID (used by chatroom/groups).
+	if err := hub.Store().UpdateAgentSessionID(ctx, team.ID, alice.ID, "shared_room_sess"); err != nil {
+		t.Fatalf("seed agent session: %v", err)
+	}
+
+	// First DM without explicit dm_session_id auto-creates the initial DM session.
+	msg1, err := hub.SendMessage(ctx, humanActor(), team.ID, service.SendMessageInput{
+		TargetType:     domain.TargetAgent,
+		TargetAgentIDs: []string{alice.ID},
+		Body:           "Hello in session 1",
+	})
+	if err != nil {
+		t.Fatalf("send msg1: %v", err)
+	}
+	if msg1.DMSessionID == "" {
+		t.Fatal("expected first DM message to get an automatic dm_session_id")
+	}
+
+	sessions, err := hub.ListDMSessions(ctx, humanActor(), team.ID, alice.ID)
+	if err != nil {
+		t.Fatalf("list dm sessions: %v", err)
+	}
+	if len(sessions) != 1 {
+		t.Fatalf("expected 1 DM session after first DM, got %d", len(sessions))
+	}
+	sess1 := sessions[0]
+	if sess1.ID != msg1.DMSessionID {
+		t.Fatalf("expected session ID %q, got %q", msg1.DMSessionID, sess1.ID)
+	}
+
+	// Create a second DM session; it must start with an empty RuntimeSessionID.
+	sess2, err := hub.CreateDMSession(ctx, humanActor(), team.ID, alice.ID, service.CreateDMSessionInput{
+		Title: "Debugging",
+	})
+	if err != nil {
+		t.Fatalf("create second DM session: %v", err)
+	}
+	if sess2.RuntimeSessionID != "" {
+		t.Fatalf("expected new DM session to have empty runtime_session_id, got %q", sess2.RuntimeSessionID)
+	}
+
+	// Send a message into session 2 and verify agent reply inherits session 2.
+	msg2, err := hub.SendMessage(ctx, humanActor(), team.ID, service.SendMessageInput{
+		TargetType:     domain.TargetAgent,
+		TargetAgentIDs: []string{alice.ID},
+		DMSessionID:    sess2.ID,
+		Body:           "Hello in session 2",
+	})
+	if err != nil {
+		t.Fatalf("send msg2: %v", err)
+	}
+	if msg2.DMSessionID != sess2.ID {
+		t.Fatalf("expected msg2 dm_session_id=%q, got %q", sess2.ID, msg2.DMSessionID)
+	}
+
+	reply2, err := hub.SendMessage(ctx, agentActor(alice), team.ID, service.SendMessageInput{
+		TargetType: domain.TargetHuman,
+		ParentID:   msg2.ID,
+		Body:       "Reply in session 2",
+	})
+	if err != nil {
+		t.Fatalf("send reply2: %v", err)
+	}
+	if reply2.DMSessionID != sess2.ID {
+		t.Fatalf("expected agent reply to inherit dm_session_id=%q, got %q", sess2.ID, reply2.DMSessionID)
+	}
+
+	// Verify ListMessages with dm_session_id isolates session 1 vs session 2.
+	s1Msgs, err := hub.ListMessages(ctx, humanActor(), team.ID, service.ListMessagesInput{
+		DMSessionID: sess1.ID,
+		GeneralOnly: true,
+		Limit:       20,
+	})
+	if err != nil {
+		t.Fatalf("list s1 msgs: %v", err)
+	}
+	if len(s1Msgs) != 1 || s1Msgs[0].ID != msg1.ID {
+		t.Fatalf("expected only msg1 in session 1, got %+v", s1Msgs)
+	}
+
+	s2Msgs, err := hub.ListMessages(ctx, humanActor(), team.ID, service.ListMessagesInput{
+		DMSessionID: sess2.ID,
+		GeneralOnly: true,
+		Limit:       20,
+	})
+	if err != nil {
+		t.Fatalf("list s2 msgs: %v", err)
+	}
+	if len(s2Msgs) != 2 {
+		t.Fatalf("expected 2 messages in session 2, got %d", len(s2Msgs))
+	}
+
+	// Delete session 2 from ATeam; session 1 and agent's shared SessionID remain intact.
+	if _, err := hub.DeleteDMSession(ctx, humanActor(), team.ID, sess2.ID); err != nil {
+		t.Fatalf("delete sess2: %v", err)
+	}
+	afterDelete, err := hub.ListDMSessions(ctx, humanActor(), team.ID, alice.ID)
+	if err != nil {
+		t.Fatalf("list after delete: %v", err)
+	}
+	if len(afterDelete) != 1 || afterDelete[0].ID != sess1.ID {
+		t.Fatalf("expected only sess1 after deleting sess2, got %+v", afterDelete)
+	}
+	reloadedAlice, err := hub.Store().GetAgent(ctx, team.ID, alice.ID)
+	if err != nil {
+		t.Fatalf("get alice: %v", err)
+	}
+	if reloadedAlice.SessionID != "shared_room_sess" {
+		t.Fatalf("expected shared agent.SessionID to remain untouched, got %q", reloadedAlice.SessionID)
+	}
+}
+
+func TestMultipleGroupSessionsLifecycleAndIsolation(t *testing.T) {
+	ctx := context.Background()
+	hub, cleanup := setupTestHub(t, filepath.Join(t.TempDir(), "group-sessions.db"))
+	defer cleanup()
+
+	team, err := hub.CreateTeam(ctx, humanActor(), service.CreateTeamInput{Name: "Group Team", Slug: "group-team"})
+	if err != nil {
+		t.Fatalf("create team: %v", err)
+	}
+	alice, err := hub.CreateAgent(ctx, humanActor(), team.ID, service.CreateAgentInput{
+		Name:         "alice",
+		Role:         domain.RoleDeveloper,
+		ApprovalMode: domain.ApprovalModeAuto,
+	})
+	if err != nil {
+		t.Fatalf("create alice: %v", err)
+	}
+	bob, err := hub.CreateAgent(ctx, humanActor(), team.ID, service.CreateAgentInput{
+		Name:         "bob",
+		Role:         domain.RoleReviewer,
+		ApprovalMode: domain.ApprovalModeAuto,
+	})
+	if err != nil {
+		t.Fatalf("create bob: %v", err)
+	}
+	group, err := hub.CreateChatGroup(ctx, humanActor(), team.ID, service.CreateChatGroupInput{
+		Name:           "Core Squad",
+		MemberAgentIDs: []string{alice.ID, bob.ID},
+	})
+	if err != nil {
+		t.Fatalf("create group: %v", err)
+	}
+
+	// First message in group auto-creates initial group session.
+	m1, err := hub.SendMessage(ctx, humanActor(), team.ID, service.SendMessageInput{
+		TargetType: domain.TargetGroup,
+		GroupID:    group.ID,
+		Body:       "Topic 1 in session 1",
+	})
+	if err != nil {
+		t.Fatalf("send m1: %v", err)
+	}
+	if m1.GroupSessionID == "" {
+		t.Fatal("expected first group message to get an automatic group_session_id")
+	}
+
+	// Create a second group session.
+	gs2, err := hub.CreateGroupSession(ctx, humanActor(), team.ID, group.ID, service.CreateGroupSessionInput{
+		Title: "Release Prep",
+	})
+	if err != nil {
+		t.Fatalf("create gs2: %v", err)
+	}
+
+	m2, err := hub.SendMessage(ctx, humanActor(), team.ID, service.SendMessageInput{
+		TargetType:     domain.TargetGroup,
+		GroupID:        group.ID,
+		GroupSessionID: gs2.ID,
+		Body:           "Topic 2 in session 2",
+	})
+	if err != nil {
+		t.Fatalf("send m2: %v", err)
+	}
+	if m2.GroupSessionID != gs2.ID {
+		t.Fatalf("expected m2 group_session_id=%q, got %q", gs2.ID, m2.GroupSessionID)
+	}
+
+	// Agent reply with parent_id inherits gs2.
+	reply2, err := hub.SendMessage(ctx, agentActor(alice), team.ID, service.SendMessageInput{
+		TargetType: domain.TargetGroup,
+		GroupID:    group.ID,
+		ParentID:   m2.ID,
+		Body:       "Alice reply in session 2",
+	})
+	if err != nil {
+		t.Fatalf("send reply2: %v", err)
+	}
+	if reply2.GroupSessionID != gs2.ID {
+		t.Fatalf("expected reply2 to inherit group_session_id=%q, got %q", gs2.ID, reply2.GroupSessionID)
+	}
+
+	// Verify ListMessages isolates session 1 vs session 2.
+	s1Msgs, err := hub.ListMessages(ctx, humanActor(), team.ID, service.ListMessagesInput{
+		GroupID:        group.ID,
+		GroupSessionID: m1.GroupSessionID,
+		Limit:          20,
+	})
+	if err != nil {
+		t.Fatalf("list s1: %v", err)
+	}
+	if len(s1Msgs) != 1 || s1Msgs[0].ID != m1.ID {
+		t.Fatalf("expected only m1 in session 1, got %+v", s1Msgs)
+	}
+	s2Msgs, err := hub.ListMessages(ctx, humanActor(), team.ID, service.ListMessagesInput{
+		GroupID:        group.ID,
+		GroupSessionID: gs2.ID,
+		Limit:          20,
+	})
+	if err != nil {
+		t.Fatalf("list s2: %v", err)
+	}
+	if len(s2Msgs) != 2 {
+		t.Fatalf("expected 2 messages in session 2, got %d", len(s2Msgs))
+	}
+
+	// Bind per-agent runtime session IDs to gs2 and verify DeleteGroupSession cleans ATeam only.
+	if err := hub.Store().UpsertGroupSessionAgentRuntimeID(ctx, team.ID, group.ID, gs2.ID, alice.ID, "alice_gs2_rt"); err != nil {
+		t.Fatalf("upsert alice binding: %v", err)
+	}
+	if err := hub.Store().UpsertGroupSessionAgentRuntimeID(ctx, team.ID, group.ID, gs2.ID, bob.ID, "bob_gs2_rt"); err != nil {
+		t.Fatalf("upsert bob binding: %v", err)
+	}
+	_, affectedAgents, err := hub.DeleteGroupSession(ctx, humanActor(), team.ID, gs2.ID)
+	if err != nil {
+		t.Fatalf("delete gs2: %v", err)
+	}
+	if len(affectedAgents) != 2 {
+		t.Fatalf("expected 2 affected agent IDs, got %v", affectedAgents)
+	}
+	remaining, err := hub.ListGroupSessions(ctx, humanActor(), team.ID, group.ID)
+	if err != nil {
+		t.Fatalf("list remaining: %v", err)
+	}
+	if len(remaining) != 1 || remaining[0].ID != m1.GroupSessionID {
+		t.Fatalf("expected only initial group session remaining, got %+v", remaining)
+	}
+}
+
+
