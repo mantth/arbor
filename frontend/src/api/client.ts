@@ -15,6 +15,7 @@ import type {
   HealthInfo,
   IDEClientInfo,
   IDESyncResult,
+  MCPSettings,
   Message,
   Project,
   RunLogChunk,
@@ -247,6 +248,17 @@ export const api = {
     }).then((r) => r.runtime),
   listIDEClients: () =>
     request<{ clients: IDEClientInfo[] }>('/api/v1/local/ide-clients').then((r) => r.clients || []),
+  getMCPSettings: () => request<MCPSettings>('/api/v1/local/mcp-settings'),
+  updateMCPSettings: async (port: number) => {
+    const res = await request<MCPSettings>('/api/v1/local/mcp-settings', {
+      method: 'PUT',
+      body: JSON.stringify({ port }),
+    });
+    if (desktopInfo && res.mcp_url) {
+      desktopInfo = { ...desktopInfo, mcp_url: res.mcp_url };
+    }
+    return res;
+  },
   getAgentAccess: (teamId: string, agentId: string, lang: string) =>
     request<{ plugins: AccessPlugin[]; sync_targets: IDEClientInfo[] }>(
       `/api/v1/teams/${teamId}/agents/${agentId}/access?lang=${encodeURIComponent(lang)}`,
@@ -360,12 +372,20 @@ export const api = {
       `/api/v1/teams/${teamId}/dm-sessions${qs ? `?${qs}` : ''}`,
     ).then((r) => r.dm_sessions || []);
   },
-  createDMSession: (teamId: string, agentId: string, payload: { title?: string } = {}) =>
+  createDMSession: (
+    teamId: string,
+    agentId: string,
+    payload: { title?: string; working_dir?: string; worktree_enabled?: boolean } = {},
+  ) =>
     request<DMSession>(`/api/v1/teams/${teamId}/agents/${agentId}/dm-sessions`, {
       method: 'POST',
       body: JSON.stringify(payload),
     }),
-  updateDMSession: (teamId: string, sessionId: string, payload: { title: string }) =>
+  updateDMSession: (
+    teamId: string,
+    sessionId: string,
+    payload: { title?: string; working_dir?: string; worktree_enabled?: boolean },
+  ) =>
     request<DMSession>(`/api/v1/teams/${teamId}/dm-sessions/${sessionId}`, {
       method: 'PATCH',
       body: JSON.stringify(payload),

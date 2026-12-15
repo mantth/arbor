@@ -101,9 +101,10 @@ type terminalSession struct {
 
 // TerminalManager owns one reusable PTY process per agent.
 type TerminalManager struct {
-	mu        sync.Mutex
-	serverURL string
-	agents    map[string]*terminalAgentState
+	mu           sync.Mutex
+	serverURL    string
+	mcpServerURL string
+	agents       map[string]*terminalAgentState
 
 	// idleCustom/idleMarker control the fallback turn-completion heuristics.
 	idleCustom time.Duration
@@ -129,6 +130,24 @@ func (m *TerminalManager) ServerURL() string {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	return m.serverURL
+}
+
+func (m *TerminalManager) SetMCPServerURL(mcpURL string) {
+	m.mu.Lock()
+	m.mcpServerURL = strings.TrimRight(strings.TrimSpace(mcpURL), "/")
+	m.mu.Unlock()
+}
+
+func (m *TerminalManager) MCPServerURL() string {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.mcpServerURL != "" {
+		return m.mcpServerURL
+	}
+	if m.serverURL != "" {
+		return m.serverURL + "/mcp"
+	}
+	return ""
 }
 
 func (m *TerminalManager) state(agentID string) *terminalAgentState {
@@ -609,10 +628,7 @@ func (m *TerminalManager) spawn(agent domain.Agent, cols, rows int) (*terminalSe
 
 func (m *TerminalManager) terminalCommand(agent domain.Agent) (string, []string, []string, string, func(), error) {
 	baseURL := m.ServerURL()
-	mcpURL := ""
-	if baseURL != "" {
-		mcpURL = baseURL + "/mcp"
-	}
+	mcpURL := m.MCPServerURL()
 	req := RunRequest{
 		Agent:        agent,
 		ServerURL:    baseURL,

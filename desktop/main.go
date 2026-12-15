@@ -52,7 +52,7 @@ func main() {
 	connInfo := ConnectionInfo{
 		IsDesktop:  true,
 		BaseURL:    engine.BaseURL(),
-		MCPURL:     engine.BaseURL() + "/mcp",
+		MCPURL:     engine.MCPURL(),
 		AdminToken: engine.AdminToken(),
 		DataDir:    dataDir,
 	}
@@ -113,7 +113,8 @@ func main() {
 		mainWindow.Show()
 		mainWindow.Focus()
 	})
-	trayMenu.Add("Local MCP: " + connInfo.MCPURL).SetEnabled(false)
+	mcpMenuItem := trayMenu.Add("Local MCP: " + connInfo.MCPURL)
+	mcpMenuItem.SetEnabled(false)
 	trayMenu.AddSeparator()
 	trayMenu.Add("Quit ATeam").OnClick(func(ctx *application.Context) {
 		quitting = true
@@ -123,6 +124,12 @@ func main() {
 	tray.OnClick(func() {
 		mainWindow.Show()
 		mainWindow.Focus()
+	})
+
+	engine.SetOnMCPChanged(func(mcpURL string) {
+		nativeSvc.UpdateMCPURL(mcpURL)
+		mcpMenuItem.SetLabel("Local MCP: " + mcpURL)
+		trayMenu.Update()
 	})
 
 	if err := app.Run(); err != nil {

@@ -33,6 +33,7 @@ type Supervisor struct {
 
 	mu             sync.RWMutex
 	serverURL      string
+	mcpServerURL   string
 	retentionDays  int
 	maxRunsPerTeam int
 	started        bool
@@ -90,6 +91,24 @@ func (s *Supervisor) ServerURL() string {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	return s.serverURL
+}
+
+func (s *Supervisor) SetMCPServerURL(mcpURL string) {
+	s.mu.Lock()
+	s.mcpServerURL = strings.TrimRight(strings.TrimSpace(mcpURL), "/")
+	s.mu.Unlock()
+}
+
+func (s *Supervisor) MCPServerURL() string {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	if s.mcpServerURL != "" {
+		return s.mcpServerURL
+	}
+	if s.serverURL != "" {
+		return s.serverURL + "/mcp"
+	}
+	return ""
 }
 
 func (s *Supervisor) Start(parentCtx context.Context) {
@@ -479,12 +498,44 @@ func (s *Supervisor) executeItem(
 	now := time.Now().UTC()
 	runID := "run_" + shortUUID()
 	logPath := filepath.Join(s.logsDir, runID+".jsonl.gz")
-	workspaceDir := agent.WorkingDir
 
-	// Optional Git Worktree isolation for parallel local agents sharing a repo.
+	// DM sessions and group sessions each keep their own per-agent runtime
+	// session ID and ACP pool slot; the public chatroom keeps the existing
+	// shared agent.SessionID reuse/reset flow.
+	effectiveSessionID := agent.SessionID
+	sessionKey := ""
+	var dmSess *domain.DMSession
+	if channelType == domain.RunChannelDM && runDMSessionID != "" {
+		sessionKey = "dm:" + runDMSessionID
+		effectiveSessionID = ""
+		if sess, err := s.hub.Store().GetDMSession(context.Background(), agent.TeamID, runDMSessionID); err == nil && sess != nil {
+			dmSess = sess
+			effectiveSessionID = sess.RuntimeSessionID
+		}
+	} else if channelType == domain.RunChannelGroup && runGroupSessionID != "" {
+		sessionKey = "group:" + runGroupSessionID
+		effectiveSessionID, _ = s.hub.Store().GetGroupSessionAgentRuntimeID(context.Background(), agent.TeamID, runGroupSessionID, agent.ID)
+	}
+
+	workspaceDir := agent.WorkingDir
+	worktreeEnabled := agent.WorktreeEnabled
+	worktreeKey := agent.Name
+	if dmSess != nil {
+		if strings.TrimSpace(dmSess.WorkingDir) != "" {
+			workspaceDir = strings.TrimSpace(dmSess.WorkingDir)
+		}
+		if dmSess.WorktreeEnabled != nil {
+			worktreeEnabled = *dmSess.WorktreeEnabled
+		}
+		if worktreeEnabled && (strings.TrimSpace(dmSess.WorkingDir) != "" || dmSess.WorktreeEnabled != nil) {
+			worktreeKey = agent.Name + "-" + dmSess.ID
+		}
+	}
+
+	// Optional Git Worktree isolation for parallel local agents or isolated DM sessions sharing a repo.
 	var worktreeBranch string
-	if agent.WorktreeEnabled && strings.TrimSpace(agent.WorkingDir) != "" {
-		wtPath, branch, err := runtime.EnsureWorktree(parentCtx, agent.WorkingDir, agent.Name)
+	if worktreeEnabled && strings.TrimSpace(workspaceDir) != "" {
+		wtPath, branch, err := runtime.EnsureWorktree(parentCtx, workspaceDir, worktreeKey)
 		if err != nil {
 			run := &domain.AgentRun{
 				ID:             runID,
@@ -500,7 +551,7 @@ func (s *Supervisor) executeItem(
 				Project:        runProject,
 				RuntimeType:    agent.RuntimeType,
 				Status:         domain.RunStatusFailed,
-				WorkspaceDir:   agent.WorkingDir,
+				WorkspaceDir:   workspaceDir,
 				ErrorMessage:   fmt.Sprintf("worktree setup failed: %v", err),
 				StartedAt:      &now,
 				FinishedAt:     &now,
@@ -512,22 +563,6 @@ func (s *Supervisor) executeItem(
 		}
 		workspaceDir = wtPath
 		worktreeBranch = branch
-	}
-
-	// DM sessions and group sessions each keep their own per-agent runtime
-	// session ID and ACP pool slot; the public chatroom keeps the existing
-	// shared agent.SessionID reuse/reset flow.
-	effectiveSessionID := agent.SessionID
-	sessionKey := ""
-	if channelType == domain.RunChannelDM && runDMSessionID != "" {
-		sessionKey = "dm:" + runDMSessionID
-		effectiveSessionID = ""
-		if dmSess, err := s.hub.Store().GetDMSession(context.Background(), agent.TeamID, runDMSessionID); err == nil && dmSess != nil {
-			effectiveSessionID = dmSess.RuntimeSessionID
-		}
-	} else if channelType == domain.RunChannelGroup && runGroupSessionID != "" {
-		sessionKey = "group:" + runGroupSessionID
-		effectiveSessionID, _ = s.hub.Store().GetGroupSessionAgentRuntimeID(context.Background(), agent.TeamID, runGroupSessionID, agent.ID)
 	}
 
 	run := &domain.AgentRun{
@@ -602,10 +637,7 @@ func (s *Supervisor) executeItem(
 	}
 
 	serverURL := s.ServerURL()
-	mcpURL := ""
-	if serverURL != "" {
-		mcpURL = serverURL + "/mcp"
-	}
+	mcpURL := s.MCPServerURL()
 
 	prompt := s.buildPrompt(parentCtx, agent, agentActor, item)
 	dispatchMsg := fmt.Sprintf("Dispatching delivery %s (msg #%d: %s) via %s", item.Delivery.ID, item.Message.Seq, item.Message.Title, agent.RuntimeType)

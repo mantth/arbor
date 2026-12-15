@@ -11,6 +11,7 @@ import {
   Loader2,
   Moon,
   Pencil,
+  Plug,
   Plus,
   Puzzle,
   RefreshCw,
@@ -35,7 +36,7 @@ import {
   testServerConnection,
   type ServerProfile,
 } from '../api/client';
-import type { DetectedRuntime, HealthInfo, IDEClientInfo } from '../types';
+import type { DetectedRuntime, HealthInfo, IDEClientInfo, MCPSettings } from '../types';
 import { sidebarPanels } from '../sidebar/registry';
 import { usePreferences, type SendShortcut } from '../contexts/AppPreferencesContext';
 import { useConfirm } from '../contexts/ConfirmContext';
@@ -90,20 +91,35 @@ export function SettingsPanel({ health, wsConnected, onConnectionChanged }: Prop
     message: string;
   } | null>(null);
 
-  // Runtime & IDE scan
+  // Runtime & IDE scan + MCP settings
   const [runtimes, setRuntimes] = useState<DetectedRuntime[]>([]);
   const [ideClients, setIdeClients] = useState<IDEClientInfo[]>([]);
   const [scanning, setScanning] = useState(false);
 
+  const [mcpSettings, setMcpSettings] = useState<MCPSettings | null>(null);
+  const [mcpMode, setMcpMode] = useState<'random' | 'fixed'>('random');
+  const [mcpPortInput, setMcpPortInput] = useState('18080');
+  const [mcpSaving, setMcpSaving] = useState(false);
+  const [mcpError, setMcpError] = useState('');
+  const [mcpSaved, setMcpSaved] = useState(false);
+
   const scanLocalEnv = async () => {
     setScanning(true);
     try {
-      const [rts, ides] = await Promise.all([
+      const [rts, ides, mcp] = await Promise.all([
         api.listLocalRuntimes().catch(() => []),
         api.listIDEClients().catch(() => []),
+        api.getMCPSettings().catch(() => null),
       ]);
       setRuntimes(rts);
       setIdeClients(ides);
+      if (mcp) {
+        setMcpSettings(mcp);
+        setMcpMode(mcp.port > 0 ? 'fixed' : 'random');
+        if (mcp.port > 0) {
+          setMcpPortInput(String(mcp.port));
+        }
+      }
     } finally {
       setScanning(false);
     }
@@ -112,6 +128,39 @@ export function SettingsPanel({ health, wsConnected, onConnectionChanged }: Prop
   useEffect(() => {
     scanLocalEnv();
   }, [activeId]);
+
+  const handleSaveMCPPort = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (mcpSaving) return;
+    let targetPort = 0;
+    if (mcpMode === 'fixed') {
+      const parsed = Number.parseInt(mcpPortInput.trim(), 10);
+      if (!Number.isInteger(parsed) || parsed < 1024 || parsed > 65535) {
+        setMcpError(
+          isZh ? '端口范围需在 1024 到 65535 之间' : 'Port must be between 1024 and 65535',
+        );
+        return;
+      }
+      targetPort = parsed;
+    }
+    setMcpSaving(true);
+    setMcpError('');
+    setMcpSaved(false);
+    try {
+      const updated = await api.updateMCPSettings(targetPort);
+      setMcpSettings(updated);
+      setMcpMode(updated.port > 0 ? 'fixed' : 'random');
+      if (updated.port > 0) {
+        setMcpPortInput(String(updated.port));
+      }
+      setMcpSaved(true);
+      setTimeout(() => setMcpSaved(false), 1800);
+    } catch (err) {
+      setMcpError((err as Error).message);
+    } finally {
+      setMcpSaving(false);
+    }
+  };
 
   const handleSelectProfile = (id: string) => {
     setActiveProfileId(id);
@@ -280,10 +329,10 @@ export function SettingsPanel({ health, wsConnected, onConnectionChanged }: Prop
               </div>
 
               <div className="flex w-full items-center gap-2 sm:w-auto">
-                {desktop?.mcp_url && (
+                {(mcpSettings?.mcp_url || desktop?.mcp_url) && (
                   <button
                     type="button"
-                    onClick={() => copyText('mcp', desktop.mcp_url)}
+                    onClick={() => copyText('mcp', mcpSettings?.mcp_url || desktop?.mcp_url || '')}
                     className="inline-flex flex-1 items-center justify-center gap-1 whitespace-nowrap rounded-lg border border-transparent bg-white px-2.5 py-1 text-[11px] text-slate-600 hover:bg-slate-50 sm:flex-none dark:border-transparent dark:bg-slate-900 dark:text-slate-300"
                   >
                     {copiedKey === 'mcp' ? <Check className="h-3 w-3 text-emerald-500" /> : <Copy className="h-3 w-3" />}
@@ -494,7 +543,144 @@ export function SettingsPanel({ health, wsConnected, onConnectionChanged }: Prop
         )}
       </section>
 
-      {/* 2. Appearance & Language */}
+      {/* 2. MCP Settings */}
+      <section className="rounded-2xl border border-transparent bg-white p-5 dark:border-transparent dark:bg-slate-900">
+        <div className="mb-4 flex items-center justify-between gap-3">
+          <h2 className="flex items-center gap-2 text-sm font-bold text-slate-900 dark:text-slate-100">
+            <Plug className="h-4 w-4 text-slate-400" />
+            {isZh ? 'MCP 设置' : 'MCP Settings'}
+          </h2>
+          {mcpSettings && (
+            <span
+              className={`rounded-full px-2.5 py-0.5 font-mono text-[11px] font-medium ${
+                mcpSettings.fixed
+                  ? 'bg-emerald-50 text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300'
+                  : 'bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-300'
+              }`}
+            >
+              {mcpSettings.fixed
+                ? isZh
+                  ? `固定端口 :${mcpSettings.active_port}`
+                  : `Fixed :${mcpSettings.active_port}`
+                : isZh
+                  ? `随机端口${mcpSettings.active_port ? ` :${mcpSettings.active_port}` : ''}`
+                  : `Random${mcpSettings.active_port ? ` :${mcpSettings.active_port}` : ''}`}
+            </span>
+          )}
+        </div>
+
+        <form onSubmit={handleSaveMCPPort} className="space-y-3.5">
+          {mcpSettings?.mcp_url && (
+            <div className="flex items-center justify-between gap-2 rounded-xl bg-slate-50/70 px-3.5 py-2.5 dark:bg-slate-800/40">
+              <span className="truncate font-mono text-xs text-slate-700 dark:text-slate-200">
+                {mcpSettings.mcp_url}
+              </span>
+              <button
+                type="button"
+                onClick={() => copyText('mcp_section', mcpSettings.mcp_url)}
+                className="inline-flex shrink-0 items-center gap-1 rounded-lg bg-white px-2.5 py-1 text-[11px] text-slate-600 transition hover:bg-slate-100 dark:bg-slate-900 dark:text-slate-300 dark:hover:bg-slate-800"
+              >
+                {copiedKey === 'mcp_section' ? (
+                  <Check className="h-3 w-3 text-emerald-500" />
+                ) : (
+                  <Copy className="h-3 w-3" />
+                )}
+                {isZh ? '复制' : 'Copy'}
+              </button>
+            </div>
+          )}
+
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            <div>
+              <div className="mb-1.5 text-xs font-medium text-slate-700 dark:text-slate-300">
+                {isZh ? '端口模式' : 'Port Mode'}
+              </div>
+              <div className="grid grid-cols-2 gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMcpMode('random');
+                    setMcpError('');
+                  }}
+                  className={`rounded-xl border px-3 py-2 text-xs font-medium transition ${
+                    mcpMode === 'random'
+                      ? 'border-transparent bg-indigo-50 text-indigo-700 dark:bg-indigo-950/50 dark:text-indigo-300'
+                      : 'border-transparent bg-slate-50 text-slate-600 hover:bg-slate-100 dark:bg-slate-800 dark:text-slate-300'
+                  }`}
+                >
+                  {isZh ? '随机端口' : 'Random'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMcpMode('fixed');
+                    setMcpError('');
+                    if (!mcpPortInput.trim() || mcpPortInput === '0') {
+                      setMcpPortInput(
+                        mcpSettings?.active_port && mcpSettings.active_port >= 1024
+                          ? String(mcpSettings.active_port)
+                          : '18080',
+                      );
+                    }
+                  }}
+                  className={`rounded-xl border px-3 py-2 text-xs font-medium transition ${
+                    mcpMode === 'fixed'
+                      ? 'border-transparent bg-indigo-50 text-indigo-700 dark:bg-indigo-950/50 dark:text-indigo-300'
+                      : 'border-transparent bg-slate-50 text-slate-600 hover:bg-slate-100 dark:bg-slate-800 dark:text-slate-300'
+                  }`}
+                >
+                  {isZh ? '固定端口' : 'Fixed Port'}
+                </button>
+              </div>
+            </div>
+
+            <div>
+              <label className="mb-1.5 block text-xs font-medium text-slate-700 dark:text-slate-300">
+                {isZh ? '端口号' : 'Port Number'}
+              </label>
+              <div className="flex items-center gap-2">
+                <input
+                  type="number"
+                  min={1024}
+                  max={65535}
+                  disabled={mcpMode !== 'fixed' || mcpSaving}
+                  value={mcpMode === 'fixed' ? mcpPortInput : ''}
+                  onChange={(e) => setMcpPortInput(e.target.value)}
+                  placeholder={
+                    mcpMode === 'fixed'
+                      ? '1024 - 65535'
+                      : isZh
+                        ? '自动分配'
+                        : 'Auto-assigned'
+                  }
+                  className="min-w-0 flex-1 rounded-xl border border-transparent bg-slate-50 px-3 py-2 font-mono text-xs text-slate-800 outline-none disabled:cursor-not-allowed disabled:opacity-55 dark:bg-slate-800 dark:text-slate-100"
+                />
+                <button
+                  type="submit"
+                  disabled={mcpSaving}
+                  className="inline-flex shrink-0 items-center gap-1.5 rounded-xl bg-indigo-600 px-3.5 py-2 text-xs font-medium text-white transition hover:bg-indigo-700 disabled:opacity-50"
+                >
+                  {mcpSaving ? (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  ) : mcpSaved ? (
+                    <Check className="h-3.5 w-3.5" />
+                  ) : null}
+                  {mcpSaved ? (isZh ? '已应用' : 'Applied') : isZh ? '保存' : 'Save'}
+                </button>
+              </div>
+            </div>
+          </div>
+
+          {(mcpError || mcpSettings?.fallback_error) && (
+            <div className="flex items-center gap-1.5 rounded-xl bg-rose-50 px-3 py-2 text-xs text-rose-700 dark:bg-rose-950/50 dark:text-rose-300">
+              <XCircle className="h-4 w-4 shrink-0" />
+              <span className="break-all">{mcpError || mcpSettings?.fallback_error}</span>
+            </div>
+          )}
+        </form>
+      </section>
+
+      {/* 3. Appearance & Language */}
       <section className="rounded-2xl border border-transparent bg-white p-5 dark:border-transparent dark:bg-slate-900">
         <h2 className="mb-4 flex items-center gap-2 text-sm font-bold text-slate-900 dark:text-slate-100">
           <Sun className="h-4 w-4 text-slate-400" />

@@ -277,6 +277,8 @@ type DMSession struct {
 	TeamID           string    `json:"team_id"`
 	AgentID          string    `json:"agent_id"`
 	Title            string    `json:"title"`
+	WorkingDir       string    `json:"working_dir,omitempty"`
+	WorktreeEnabled  *bool     `json:"worktree_enabled,omitempty"`
 	RuntimeSessionID string    `json:"runtime_session_id,omitempty"`
 	CreatedAt        time.Time `json:"created_at"`
 	UpdatedAt        time.Time `json:"updated_at"`

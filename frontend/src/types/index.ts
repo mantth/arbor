@@ -78,6 +78,8 @@ export interface DMSession {
   team_id: string;
   agent_id: string;
   title: string;
+  working_dir?: string;
+  worktree_enabled?: boolean;
   runtime_session_id?: string;
   created_at: string;
   updated_at: string;
@@ -418,3 +420,13 @@ export const ROLE_PRESETS: Record<string, { label: string; permissions: string[]
     permissions: ['file.read', 'feedback.create'],
   },
 };
+
+export interface MCPSettings {
+  port: number;
+  active_port: number;
+  base_url: string;
+  mcp_url: string;
+  fixed: boolean;
+  fallback_error?: string;
+}
+

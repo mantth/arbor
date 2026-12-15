@@ -654,11 +654,15 @@ func (h *Hub) DeleteChatGroup(ctx context.Context, actor domain.Actor, teamID, g
 // ---------- DM Sessions ----------
 
 type CreateDMSessionInput struct {
-	Title string `json:"title"`
+	Title           string `json:"title"`
+	WorkingDir      string `json:"working_dir"`
+	WorktreeEnabled *bool  `json:"worktree_enabled"`
 }
 
 type UpdateDMSessionInput struct {
-	Title string `json:"title"`
+	Title           *string `json:"title"`
+	WorkingDir      *string `json:"working_dir"`
+	WorktreeEnabled *bool   `json:"worktree_enabled"`
 }
 
 func (h *Hub) ListDMSessions(ctx context.Context, actor domain.Actor, teamID, agentID string) ([]domain.DMSession, error) {
@@ -737,6 +741,8 @@ func (h *Hub) CreateDMSession(ctx context.Context, actor domain.Actor, teamID, a
 		TeamID:           teamID,
 		AgentID:          agentID,
 		Title:            strings.TrimSpace(in.Title),
+		WorkingDir:       strings.TrimSpace(in.WorkingDir),
+		WorktreeEnabled:  in.WorktreeEnabled,
 		RuntimeSessionID: "",
 		CreatedAt:        now,
 		UpdatedAt:        now,
@@ -759,7 +765,17 @@ func (h *Hub) UpdateDMSession(ctx context.Context, actor domain.Actor, teamID, s
 	if !actor.IsHuman() {
 		return nil, fmt.Errorf("%w: only the Human Commander can update DM sessions", ErrForbidden)
 	}
-	updated, err := h.store.UpdateDMSessionTitle(ctx, teamID, sessionID, strings.TrimSpace(in.Title))
+	var titlePtr *string
+	if in.Title != nil {
+		v := strings.TrimSpace(*in.Title)
+		titlePtr = &v
+	}
+	var workDirPtr *string
+	if in.WorkingDir != nil {
+		v := strings.TrimSpace(*in.WorkingDir)
+		workDirPtr = &v
+	}
+	updated, err := h.store.UpdateDMSession(ctx, teamID, sessionID, titlePtr, workDirPtr, in.WorktreeEnabled)
 	if err != nil {
 		return nil, err
 	}

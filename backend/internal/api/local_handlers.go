@@ -198,11 +198,12 @@ func (s *Server) handleGetAgentAccess(c *gin.Context) {
 	}
 
 	serverURL := s.accessServerURL(c, "")
+	mcpURL := s.accessMCPURL(c, "", serverURL)
 	plugins, err := s.accessPlugins.Render(access.RenderContext{
 		Agent:      *agent,
 		Team:       *team,
 		ServerURL:  serverURL,
-		MCPURL:     serverURL + "/mcp",
+		MCPURL:     mcpURL,
 		BinaryPath: access.AteamBinaryPath(),
 		Lang:       accessLang(c),
 	})
@@ -262,16 +263,23 @@ func (s *Server) syncAgentAccess(c *gin.Context, teamID, agentID, targetID, serv
 		return runtime.SyncResult{}, err
 	}
 	serverURL := s.accessServerURL(c, serverOverride)
+	mcpURL := s.accessMCPURL(c, serverOverride, serverURL)
 	return target.Sync(access.SyncContext{
 		Agent:     *agent,
 		Team:      *team,
 		ServerURL: serverURL,
-		MCPURL:    serverURL + "/mcp",
+		MCPURL:    mcpURL,
 	})
 }
 
 func (s *Server) accessServerURL(c *gin.Context, override string) string {
 	base := strings.TrimSpace(override)
+	if base == "" && s.mcpController != nil {
+		st := s.mcpController.GetMCPSettings()
+		if st.Fixed && strings.TrimSpace(st.BaseURL) != "" {
+			base = st.BaseURL
+		}
+	}
 	if base == "" && s.supervisor != nil {
 		base = s.supervisor.ServerURL()
 	}
@@ -285,6 +293,78 @@ func (s *Server) accessServerURL(c *gin.Context, override string) string {
 	base = strings.TrimRight(base, "/")
 	base = strings.TrimSuffix(base, "/mcp")
 	return base
+}
+
+func (s *Server) accessMCPURL(c *gin.Context, override, serverURL string) string {
+	if strings.TrimSpace(override) == "" && s.mcpController != nil {
+		st := s.mcpController.GetMCPSettings()
+		if strings.TrimSpace(st.MCPURL) != "" {
+			return st.MCPURL
+		}
+	}
+	return strings.TrimRight(serverURL, "/") + "/mcp"
+}
+
+type MCPSettings struct {
+	Port          int    `json:"port"`
+	ActivePort    int    `json:"active_port"`
+	BaseURL       string `json:"base_url"`
+	MCPURL        string `json:"mcp_url"`
+	Fixed         bool   `json:"fixed"`
+	FallbackError string `json:"fallback_error,omitempty"`
+}
+
+type MCPSettingsController interface {
+	GetMCPSettings() MCPSettings
+	UpdateMCPPort(ctx context.Context, port int) (MCPSettings, error)
+}
+
+func (s *Server) handleGetMCPSettings(c *gin.Context) {
+	actor := actorFromGin(c)
+	if !actor.IsHuman() {
+		c.JSON(http.StatusForbidden, gin.H{"error": "only human commander can view MCP settings"})
+		return
+	}
+	if s.mcpController != nil {
+		c.JSON(http.StatusOK, s.mcpController.GetMCPSettings())
+		return
+	}
+	baseURL := s.accessServerURL(c, "")
+	c.JSON(http.StatusOK, MCPSettings{
+		Port:    0,
+		BaseURL: baseURL,
+		MCPURL:  baseURL + "/mcp",
+		Fixed:   false,
+	})
+}
+
+func (s *Server) handleUpdateMCPSettings(c *gin.Context) {
+	actor := actorFromGin(c)
+	if !actor.IsHuman() {
+		c.JSON(http.StatusForbidden, gin.H{"error": "only human commander can update MCP settings"})
+		return
+	}
+	if s.mcpController == nil {
+		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "MCP port controller is not available"})
+		return
+	}
+	var body struct {
+		Port int `json:"port"`
+	}
+	if err := c.ShouldBindJSON(&body); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid json body"})
+		return
+	}
+	if body.Port != 0 && (body.Port < 1024 || body.Port > 65535) {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "port must be 0 (random) or between 1024 and 65535"})
+		return
+	}
+	updated, err := s.mcpController.UpdateMCPPort(c.Request.Context(), body.Port)
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return
+	}
+	c.JSON(http.StatusOK, updated)
 }
 
 func accessLang(c *gin.Context) string {

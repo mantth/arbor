@@ -29,6 +29,7 @@ type Server struct {
 	supervisor      *dispatcher.Supervisor
 	terminals       *runtime.TerminalManager
 	accessPlugins   *access.Registry
+	mcpController   MCPSettingsController
 	adminToken      string
 	frontendDistDir string
 	engine          *gin.Engine
@@ -67,6 +68,10 @@ func (s *Server) SetTerminalManager(terminals *runtime.TerminalManager) {
 	s.terminals = terminals
 }
 
+func (s *Server) SetMCPController(ctrl MCPSettingsController) {
+	s.mcpController = ctrl
+}
+
 func (s *Server) Close() {
 	if s.mcpRouter != nil {
 		s.mcpRouter.Close()
@@ -99,6 +104,8 @@ func (s *Server) registerRoutes() {
 		v1.POST("/local/runtimes/test", s.handleTestLocalRuntime)
 		v1.GET("/local/ide-clients", s.handleListIDEClients)
 		v1.POST("/local/ide-config/sync", s.handleSyncIDEConfig)
+		v1.GET("/local/mcp-settings", s.handleGetMCPSettings)
+		v1.PUT("/local/mcp-settings", s.handleUpdateMCPSettings)
 		v1.GET("/teams/:teamID/agents/:agentID/access", s.handleGetAgentAccess)
 		v1.POST("/teams/:teamID/agents/:agentID/access/sync", s.handleSyncAgentAccess)
 

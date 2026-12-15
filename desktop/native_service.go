@@ -3,6 +3,7 @@ package main
 import (
 	"encoding/json"
 	"net/http"
+	"sync"
 
 	"github.com/wailsapp/wails/v3/pkg/application"
 )
@@ -17,6 +18,7 @@ type ConnectionInfo struct {
 
 // NativeService exposes local OS capabilities to the Wails v3 frontend.
 type NativeService struct {
+	mu   sync.RWMutex
 	app  *application.App
 	info ConnectionInfo
 }
@@ -30,7 +32,15 @@ func (n *NativeService) SetApp(app *application.App) {
 }
 
 func (n *NativeService) GetConnectionInfo() ConnectionInfo {
+	n.mu.RLock()
+	defer n.mu.RUnlock()
 	return n.info
+}
+
+func (n *NativeService) UpdateMCPURL(mcpURL string) {
+	n.mu.Lock()
+	n.info.MCPURL = mcpURL
+	n.mu.Unlock()
 }
 
 func (n *NativeService) PickDirectory(title string) (string, error) {

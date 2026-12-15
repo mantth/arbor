@@ -10,6 +10,7 @@ import (
 
 	"github.com/songsong/ateam/backend/internal/domain"
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 )
 
 var (
@@ -1801,6 +1802,8 @@ func (s *Store) CreateDMSession(ctx context.Context, sess *domain.DMSession) err
 		TeamID:           sess.TeamID,
 		AgentID:          sess.AgentID,
 		Title:            sess.Title,
+		WorkingDir:       sess.WorkingDir,
+		WorktreeEnabled:  sess.WorktreeEnabled,
 		RuntimeSessionID: sess.RuntimeSessionID,
 		CreatedAt:        sess.CreatedAt.UTC(),
 		UpdatedAt:        sess.UpdatedAt.UTC(),
@@ -1854,13 +1857,25 @@ func (s *Store) GetLatestDMSession(ctx context.Context, teamID, agentID string) 
 }
 
 func (s *Store) UpdateDMSessionTitle(ctx context.Context, teamID, sessionID, title string) (*domain.DMSession, error) {
-	now := time.Now().UTC()
+	return s.UpdateDMSession(ctx, teamID, sessionID, &title, nil, nil)
+}
+
+func (s *Store) UpdateDMSession(ctx context.Context, teamID, sessionID string, title, workingDir *string, worktreeEnabled *bool) (*domain.DMSession, error) {
+	updates := map[string]any{
+		"updated_at": time.Now().UTC(),
+	}
+	if title != nil {
+		updates["title"] = *title
+	}
+	if workingDir != nil {
+		updates["working_dir"] = *workingDir
+	}
+	if worktreeEnabled != nil {
+		updates["worktree_enabled"] = *worktreeEnabled
+	}
 	res := s.db.WithContext(ctx).Model(&DMSessionModel{}).
 		Where("team_id = ? AND id = ?", teamID, sessionID).
-		Updates(map[string]any{
-			"title":      title,
-			"updated_at": now,
-		})
+		Updates(updates)
 	if res.Error != nil {
 		return nil, res.Error
 	}
@@ -2112,5 +2127,33 @@ func (s *Store) BackfillLegacyGroupMessages(ctx context.Context, teamID, groupID
 		Where("team_id = ? AND group_id = ? AND group_session_id = ''", teamID, groupID).
 		Update("group_session_id", groupSessionID).Error
 }
+
+// ---------- App Settings ----------
+
+func (s *Store) GetSetting(ctx context.Context, key string) (string, error) {
+	var m SettingModel
+	if err := s.db.WithContext(ctx).First(&m, "key = ?", strings.TrimSpace(key)).Error; err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return "", nil
+		}
+		return "", err
+	}
+	return m.Value, nil
+}
+
+func (s *Store) SetSetting(ctx context.Context, key, value string) error {
+	m := SettingModel{
+		Key:       strings.TrimSpace(key),
+		Value:     value,
+		UpdatedAt: time.Now().UTC(),
+	}
+	return s.db.WithContext(ctx).
+		Clauses(clause.OnConflict{
+			Columns:   []clause.Column{{Name: "key"}},
+			DoUpdates: clause.AssignmentColumns([]string{"value", "updated_at"}),
+		}).
+		Create(&m).Error
+}
+
 
 

@@ -56,6 +56,7 @@ import { AgentRunsPanel } from './components/AgentRunsPanel';
 import { ChatTargetSheet } from './components/ChatTargetSheet';
 import { SettingsPanel } from './components/SettingsPanel';
 import { ChatGroupModal } from './components/ChatGroupModal';
+import { CreateDMSessionModal, type CreateDMSessionPayload } from './components/CreateDMSessionModal';
 import { ProjectModal } from './components/ProjectModal';
 import { ProjectsPanel } from './components/ProjectsPanel';
 import { TeamModal } from './components/TeamModal';
@@ -145,6 +146,7 @@ export default function App() {
   const [chatRoomMessageCount, setChatRoomMessageCount] = useState(0);
   const [groupModalOpen, setGroupModalOpen] = useState(false);
   const [editingGroup, setEditingGroup] = useState<ChatGroup | null>(null);
+  const [createDmSessionAgentId, setCreateDmSessionAgentId] = useState<string | null>(null);
   const [feedExpanded, setFeedExpanded] = useState(true);
   const [expandedTeamId, setExpandedTeamId] = useState<string | null>(null);
   const [sidebarOpen, setSidebarOpen] = useState(() => {
@@ -559,26 +561,28 @@ export default function App() {
     }
   };
 
-  const handleCreateDmSession = async (agentId: string) => {
+  const handleCreateDmSession = (agentId: string) => {
     if (!selectedTeamId) return;
-    try {
-      const created = await api.createDMSession(selectedTeamId, agentId);
-      const updated = await api.listDMSessions(selectedTeamId).catch(() => []);
-      setDmSessions(updated);
-      setExpandedDmAgents((prev) => ({ ...prev, [agentId]: true }));
-      setActiveTab('feed');
-      setDmAgentId(agentId);
-      setActiveGroupId(null);
-      setActiveGroupSessionId(null);
-      setActiveDmSessionId(created.id);
-      setFeedExpanded(true);
-      const agent = agents.find((a) => a.id === agentId);
-      const project = agent?.project ? projects.find((p) => p.key === agent.project) : null;
-      if (project) selectProject(project, { preserveChannel: true });
-      setError('');
-    } catch (err) {
-      setError((err as Error).message);
-    }
+    setCreateDmSessionAgentId(agentId);
+  };
+
+  const submitCreateDmSession = async (agentId: string, payload: CreateDMSessionPayload) => {
+    if (!selectedTeamId) return;
+    const created = await api.createDMSession(selectedTeamId, agentId, payload);
+    const updated = await api.listDMSessions(selectedTeamId).catch(() => []);
+    setDmSessions(updated);
+    setExpandedDmAgents((prev) => ({ ...prev, [agentId]: true }));
+    setActiveTab('feed');
+    setDmAgentId(agentId);
+    setActiveGroupId(null);
+    setActiveGroupSessionId(null);
+    setActiveDmSessionId(created.id);
+    setFeedExpanded(true);
+    setCreateDmSessionAgentId(null);
+    const agent = agents.find((a) => a.id === agentId);
+    const project = agent?.project ? projects.find((p) => p.key === agent.project) : null;
+    if (project) selectProject(project, { preserveChannel: true });
+    setError('');
   };
 
   const handleDeleteDmSession = async (session: DMSession, label: string) => {
@@ -663,11 +667,6 @@ export default function App() {
     } catch (err) {
       setError((err as Error).message);
     }
-  };
-
-  const openGroupSettings = (group: ChatGroup) => {
-    setEditingGroup(group);
-    setGroupModalOpen(true);
   };
 
   const openSidebarPanel = (panelId: string, params?: SidebarPanelParams) => {
@@ -1088,14 +1087,14 @@ export default function App() {
   ]);
 
   const handleGroupSaved = (group: ChatGroup) => {
-    const wasEditing = Boolean(editingGroup);
+    const existed = chatGroups.some((g) => g.id === group.id);
     setChatGroups((prev) => {
       const exists = prev.some((g) => g.id === group.id);
       return exists ? prev.map((g) => (g.id === group.id ? group : g)) : [...prev, group];
     });
     setGroupModalOpen(false);
     setEditingGroup(null);
-    if (!wasEditing) {
+    if (!existed) {
       openGroupChannel(group.id);
     }
   };
@@ -2678,7 +2677,8 @@ export default function App() {
                         onCreateGroupSession={(groupId) => {
                           void handleCreateGroupSession(groupId);
                         }}
-                        onEditGroup={openGroupSettings}
+                        onGroupSaved={handleGroupSaved}
+                        onGroupDeleted={handleGroupDeleted}
                         onRefresh={refreshAll}
                       />
                     </div>
@@ -2933,6 +2933,19 @@ export default function App() {
           onDeleted={handleGroupDeleted}
         />
       )}
+
+      {createDmSessionAgentId && (() => {
+        const targetAgent = agents.find((a) => a.id === createDmSessionAgentId);
+        if (!targetAgent) return null;
+        return (
+          <CreateDMSessionModal
+            key={targetAgent.id}
+            agent={targetAgent}
+            onClose={() => setCreateDmSessionAgentId(null)}
+            onCreate={(payload) => submitCreateDmSession(targetAgent.id, payload)}
+          />
+        );
+      })()}
 
       {projectModalOpen && selectedTeam && (
         <ProjectModal

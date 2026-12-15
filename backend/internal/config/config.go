@@ -18,6 +18,7 @@ type Config struct {
 	OnlineTTL        time.Duration
 	RunRetentionDays int
 	RunMaxPerTeam    int
+	MCPPort          int
 }
 
 func Load() Config {
@@ -39,6 +40,7 @@ func Load() Config {
 	onlineSec := getEnvInt("AGENT_ONLINE_TTL_SECONDS", 45)
 	runRetentionDays := getEnvNonNegativeInt("ATEAM_RUN_RETENTION_DAYS", 14)
 	runMaxPerTeam := getEnvNonNegativeInt("ATEAM_RUN_MAX_PER_TEAM", 200)
+	mcpPort := getEnvNonNegativeInt("ATEAM_MCP_PORT", 0)
 
 	return Config{
 		Addr:             getEnv("ATEAM_ADDR", ":8080"),
@@ -52,6 +54,7 @@ func Load() Config {
 		OnlineTTL:        time.Duration(onlineSec) * time.Second,
 		RunRetentionDays: runRetentionDays,
 		RunMaxPerTeam:    runMaxPerTeam,
+		MCPPort:          mcpPort,
 	}
 }
 

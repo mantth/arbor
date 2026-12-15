@@ -125,6 +125,8 @@ type DMSessionModel struct {
 	TeamID           string     `gorm:"type:text;not null;index:idx_dm_sessions_team_agent"`
 	AgentID          string     `gorm:"type:text;not null;index:idx_dm_sessions_team_agent"`
 	Title            string     `gorm:"type:text;not null;default:''"`
+	WorkingDir       string     `gorm:"type:text;not null;default:''"`
+	WorktreeEnabled  *bool      `gorm:"type:boolean"`
 	RuntimeSessionID string     `gorm:"type:text;not null;default:''"`
 	CreatedAt        time.Time  `gorm:"not null"`
 	UpdatedAt        time.Time  `gorm:"not null"`
@@ -452,6 +454,8 @@ func (m DMSessionModel) toDomain() domain.DMSession {
 		TeamID:           m.TeamID,
 		AgentID:          m.AgentID,
 		Title:            m.Title,
+		WorkingDir:       m.WorkingDir,
+		WorktreeEnabled:  m.WorktreeEnabled,
 		RuntimeSessionID: m.RuntimeSessionID,
 		CreatedAt:        m.CreatedAt.UTC(),
 		UpdatedAt:        m.UpdatedAt.UTC(),

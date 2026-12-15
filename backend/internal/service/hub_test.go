@@ -2406,6 +2406,52 @@ func TestMultipleDMSessionsLifecycleAndIsolation(t *testing.T) {
 	}
 }
 
+func TestDMSessionWorkingDirAndWorktree(t *testing.T) {
+	ctx := context.Background()
+	hub, cleanup := setupTestHub(t, filepath.Join(t.TempDir(), "dm-workspace.db"))
+	defer cleanup()
+	team, err := hub.CreateTeam(ctx, humanActor(), service.CreateTeamInput{Name: "DM Workspace Team"})
+	if err != nil {
+		t.Fatalf("create team: %v", err)
+	}
+	alice, err := hub.CreateAgent(ctx, humanActor(), team.ID, service.CreateAgentInput{
+		Name:       "alice",
+		Role:       domain.RoleDeveloper,
+		WorkingDir: "/tmp/default-repo",
+	})
+	if err != nil {
+		t.Fatalf("create agent: %v", err)
+	}
+
+	wtTrue := true
+	sess, err := hub.CreateDMSession(ctx, humanActor(), team.ID, alice.ID, service.CreateDMSessionInput{
+		Title:           "Feature Worktree",
+		WorkingDir:      "/tmp/feature-repo",
+		WorktreeEnabled: &wtTrue,
+	})
+	if err != nil {
+		t.Fatalf("create dm session: %v", err)
+	}
+	if sess.WorkingDir != "/tmp/feature-repo" {
+		t.Fatalf("expected working_dir=/tmp/feature-repo, got %q", sess.WorkingDir)
+	}
+	if sess.WorktreeEnabled == nil || !*sess.WorktreeEnabled {
+		t.Fatalf("expected worktree_enabled=true, got %v", sess.WorktreeEnabled)
+	}
+
+	// Updating title only should preserve working_dir and worktree_enabled.
+	newTitle := "Renamed Feature"
+	updated, err := hub.UpdateDMSession(ctx, humanActor(), team.ID, sess.ID, service.UpdateDMSessionInput{
+		Title: &newTitle,
+	})
+	if err != nil {
+		t.Fatalf("update dm session title: %v", err)
+	}
+	if updated.Title != newTitle || updated.WorkingDir != "/tmp/feature-repo" || updated.WorktreeEnabled == nil || !*updated.WorktreeEnabled {
+		t.Fatalf("expected title updated and workspace preserved, got %+v", updated)
+	}
+}
+
 func TestMultipleGroupSessionsLifecycleAndIsolation(t *testing.T) {
 	ctx := context.Background()
 	hub, cleanup := setupTestHub(t, filepath.Join(t.TempDir(), "group-sessions.db"))
