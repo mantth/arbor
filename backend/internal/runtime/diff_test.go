@@ -8,17 +8,17 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/songsong/ateam/backend/internal/domain"
+	"github.com/songsong/arbor/backend/internal/domain"
 )
 
 func runGitAt(t *testing.T, dir string, args ...string) {
 	t.Helper()
 	cmd := exec.Command("git", append([]string{"-C", dir}, args...)...)
 	cmd.Env = append(os.Environ(),
-		"GIT_AUTHOR_NAME=ATeamTest",
-		"GIT_AUTHOR_EMAIL=test@ateam.local",
-		"GIT_COMMITTER_NAME=ATeamTest",
-		"GIT_COMMITTER_EMAIL=test@ateam.local",
+		"GIT_AUTHOR_NAME=ArborTest",
+		"GIT_AUTHOR_EMAIL=test@arbor.local",
+		"GIT_COMMITTER_NAME=ArborTest",
+		"GIT_COMMITTER_EMAIL=test@arbor.local",
 	)
 	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("git %v failed: %v (%s)", args, err, string(out))
@@ -157,8 +157,8 @@ func TestAgentDiffPendingWorktreeDoesNotLeakMainChanges(t *testing.T) {
 	if summary.WorkspacePath != wantPath {
 		t.Fatalf("expected workspace path %q, got %q", wantPath, summary.WorkspacePath)
 	}
-	if summary.Branch != "ateam/pending-agent" {
-		t.Fatalf("expected branch ateam/pending-agent, got %q", summary.Branch)
+	if summary.Branch != "arbor/pending-agent" {
+		t.Fatalf("expected branch arbor/pending-agent, got %q", summary.Branch)
 	}
 	if len(summary.Files) != 0 || summary.Additions != 0 || summary.Deletions != 0 {
 		t.Fatalf("expected no leaked main workspace changes, got %+v", summary)

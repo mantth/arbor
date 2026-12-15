@@ -1,8 +1,8 @@
 package access
 
 import (
-	"github.com/songsong/ateam/backend/internal/domain"
-	"github.com/songsong/ateam/backend/internal/runtime"
+	"github.com/songsong/arbor/backend/internal/domain"
+	"github.com/songsong/arbor/backend/internal/runtime"
 )
 
 func registerBuiltinSyncTargets(reg *Registry) {

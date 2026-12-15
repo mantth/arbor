@@ -6,10 +6,10 @@ import (
 	"time"
 
 	sdkmcp "github.com/modelcontextprotocol/go-sdk/mcp"
-	"github.com/songsong/ateam/backend/internal/broker"
-	"github.com/songsong/ateam/backend/internal/domain"
-	"github.com/songsong/ateam/backend/internal/service"
-	"github.com/songsong/ateam/backend/internal/store"
+	"github.com/songsong/arbor/backend/internal/broker"
+	"github.com/songsong/arbor/backend/internal/domain"
+	"github.com/songsong/arbor/backend/internal/service"
+	"github.com/songsong/arbor/backend/internal/store"
 )
 
 type recordingWaker struct {

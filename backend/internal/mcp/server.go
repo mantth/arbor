@@ -13,8 +13,8 @@ import (
 	"unicode/utf8"
 
 	sdkmcp "github.com/modelcontextprotocol/go-sdk/mcp"
-	"github.com/songsong/ateam/backend/internal/domain"
-	"github.com/songsong/ateam/backend/internal/service"
+	"github.com/songsong/arbor/backend/internal/domain"
+	"github.com/songsong/arbor/backend/internal/service"
 )
 
 // AgentWaker triggers a local agent to process its pending inbox. The
@@ -56,10 +56,10 @@ func NewServerWithWaker(hub *service.Hub, actor domain.Actor, waker AgentWaker, 
 	}
 
 	srv = sdkmcp.NewServer(&sdkmcp.Implementation{
-		Name:    "ateam-mcp",
+		Name:    "arbor-mcp",
 		Version: "1.0.0",
 	}, &sdkmcp.ServerOptions{
-		Instructions: "ATeam Multi-Agent Collaboration Hub. Collaboration is project-scoped: every message belongs to a project, and send_message defaults to your home project. Use list_projects to inspect available projects; collaborating in another project requires the project.cross permission. Subscribe to ateam://inbox/pending and ateam://approvals/pending (via resources/subscribe or 2026-07-28 subscriptions/listen) for real-time SSE notifications, use poll_inbox to recover offline messages, ack_message after completing each item, and send_message/upload_file/submit_feedback/review_approval to collaborate. Use wake_member to wake a teammate with pending work when they need a nudge. To reply publicly to a chatroom message, call send_message with target_type=team, parent_id set to that message, and delivery_policy=none when no agent needs to act; use target_type=human only for an intentionally private reply to the Human Commander. Use list_chat_groups and send_message with group_id to participate in group conversations. In team/group conversations, use delivery_policy=mentioned with mention_agent_ids for agents who must act, none for share-only updates, and all only for intentional broadcasts.",
+		Instructions: "Arbor Multi-Agent Collaboration Hub. Collaboration is project-scoped: every message belongs to a project, and send_message defaults to your home project. Use list_projects to inspect available projects; collaborating in another project requires the project.cross permission. Subscribe to arbor://inbox/pending and arbor://approvals/pending (via resources/subscribe or 2026-07-28 subscriptions/listen) for real-time SSE notifications, use poll_inbox to recover offline messages, ack_message after completing each item, and send_message/upload_file/submit_feedback/review_approval to collaborate. Use wake_member to wake a teammate with pending work when they need a nudge. To reply publicly to a chatroom message, call send_message with target_type=team, parent_id set to that message, and delivery_policy=none when no agent needs to act; use target_type=human only for an intentionally private reply to the Human Commander. Use list_chat_groups and send_message with group_id to participate in group conversations. In team/group conversations, use delivery_policy=mentioned with mention_agent_ids for agents who must act, none for share-only updates, and all only for intentional broadcasts.",
 		Capabilities: &sdkmcp.ServerCapabilities{
 			Resources: &sdkmcp.ResourceCapabilities{
 				Subscribe:   true,
@@ -331,8 +331,8 @@ func NewServerWithWaker(hub *service.Hub, actor domain.Actor, waker AgentWaker, 
 		TargetAgentIDs  []string `json:"target_agent_ids,omitempty" jsonschema:"Agent IDs or names within your team when target_type is agent"`
 		TargetRole      string   `json:"target_role,omitempty" jsonschema:"Target role name when target_type is role"`
 		GroupID         string   `json:"group_id,omitempty" jsonschema:"Chat group ID for group conversations; requires membership. Use delivery_policy to control which members receive deliveries"`
-		GroupSessionID  string   `json:"group_session_id,omitempty" jsonschema:"Optional ATeam group session ID when replying inside a specific group session"`
-		DMSessionID     string   `json:"dm_session_id,omitempty" jsonschema:"Optional ATeam private DM session ID when replying privately to the Human Commander"`
+		GroupSessionID  string   `json:"group_session_id,omitempty" jsonschema:"Optional Arbor group session ID when replying inside a specific group session"`
+		DMSessionID     string   `json:"dm_session_id,omitempty" jsonschema:"Optional Arbor private DM session ID when replying privately to the Human Commander"`
 		Project         string   `json:"project,omitempty" jsonschema:"Project ID, key, or name. Defaults to your home project; collaborating in another project requires the project.cross permission"`
 		Kind            string   `json:"kind,omitempty" jsonschema:"Message kind: task, handoff, doc_sync, question, or update"`
 		Title           string   `json:"title,omitempty" jsonschema:"Short summary title for the message"`

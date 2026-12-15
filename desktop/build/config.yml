@@ -1,11 +1,11 @@
 version: '3'
 
 info:
-  companyName: ATeam
-  productName: ATeam Desktop
-  productIdentifier: com.ateam.desktop
+  companyName: Arbor
+  productName: Arbor Desktop
+  productIdentifier: com.arbor.desktop
   description: Local Multi-Agent Collaboration Hub
-  copyright: © 2026 ATeam
+  copyright: © 2026 Arbor
   comments: Multi-Agent collaboration desktop workspace powered by Wails v3
   version: 0.1.0
 

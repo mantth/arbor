@@ -3,14 +3,14 @@ WORKDIR /src
 COPY backend/go.mod backend/go.sum ./
 RUN go mod download
 COPY backend/ ./
-RUN CGO_ENABLED=0 go build -o /out/ateam-server ./cmd/ateam-server && \
-    CGO_ENABLED=0 go build -o /out/ateam ./cmd/ateam
+RUN CGO_ENABLED=0 go build -o /out/arbor-server ./cmd/arbor-server && \
+    CGO_ENABLED=0 go build -o /out/arbor ./cmd/arbor
 
 FROM alpine:3.21
 RUN apk add --no-cache ca-certificates tzdata
 WORKDIR /app
-COPY --from=builder /out/ateam-server /usr/local/bin/ateam-server
-COPY --from=builder /out/ateam /usr/local/bin/ateam
+COPY --from=builder /out/arbor-server /usr/local/bin/arbor-server
+COPY --from=builder /out/arbor /usr/local/bin/arbor
 VOLUME ["/app/data"]
 EXPOSE 8080
-ENTRYPOINT ["ateam-server"]
+ENTRYPOINT ["arbor-server"]

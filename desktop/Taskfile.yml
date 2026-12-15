@@ -1,7 +1,7 @@
 version: '3'
 
 vars:
-  APP_NAME: ateam-desktop
+  APP_NAME: arbor-desktop
 
 tasks:
   sync-frontend:

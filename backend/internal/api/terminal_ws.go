@@ -8,7 +8,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/gorilla/websocket"
-	"github.com/songsong/ateam/backend/internal/runtime"
+	"github.com/songsong/arbor/backend/internal/runtime"
 )
 
 type terminalWSMessage struct {

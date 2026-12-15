@@ -4,7 +4,7 @@ import (
 	"encoding/json"
 	"time"
 
-	"github.com/songsong/ateam/backend/internal/domain"
+	"github.com/songsong/arbor/backend/internal/domain"
 )
 
 type TeamModel struct {
@@ -150,7 +150,7 @@ type GroupSessionModel struct {
 
 func (GroupSessionModel) TableName() string { return "group_sessions" }
 
-// GroupSessionAgentModel binds an ATeam group session ID to each participating
+// GroupSessionAgentModel binds an Arbor group session ID to each participating
 // agent's own runtime session ID.
 type GroupSessionAgentModel struct {
 	GroupSessionID   string            `gorm:"primaryKey;type:text;index:idx_group_session_agents_session"`

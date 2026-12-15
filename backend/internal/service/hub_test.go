@@ -11,11 +11,11 @@ import (
 	"time"
 
 	sdkmcp "github.com/modelcontextprotocol/go-sdk/mcp"
-	"github.com/songsong/ateam/backend/internal/broker"
-	"github.com/songsong/ateam/backend/internal/domain"
-	ateammcp "github.com/songsong/ateam/backend/internal/mcp"
-	"github.com/songsong/ateam/backend/internal/service"
-	"github.com/songsong/ateam/backend/internal/store"
+	"github.com/songsong/arbor/backend/internal/broker"
+	"github.com/songsong/arbor/backend/internal/domain"
+	arbormcp "github.com/songsong/arbor/backend/internal/mcp"
+	"github.com/songsong/arbor/backend/internal/service"
+	"github.com/songsong/arbor/backend/internal/store"
 )
 
 func setupTestHub(t *testing.T, dbPath string) (*service.Hub, func()) {
@@ -46,7 +46,7 @@ func agentActor(a *domain.Agent) domain.Actor {
 
 func TestTeamIsolationAndRBAC(t *testing.T) {
 	ctx := context.Background()
-	dbPath := filepath.Join(t.TempDir(), "ateam.db")
+	dbPath := filepath.Join(t.TempDir(), "arbor.db")
 	hub, cleanup := setupTestHub(t, dbPath)
 	defer cleanup()
 
@@ -111,7 +111,7 @@ func TestTeamIsolationAndRBAC(t *testing.T) {
 
 func TestUpdateTeam(t *testing.T) {
 	ctx := context.Background()
-	dbPath := filepath.Join(t.TempDir(), "ateam.db")
+	dbPath := filepath.Join(t.TempDir(), "arbor.db")
 	hub, cleanup := setupTestHub(t, dbPath)
 	defer cleanup()
 
@@ -162,7 +162,7 @@ func TestUpdateTeam(t *testing.T) {
 
 func TestApprovalFlowAndBidirectionalFeedback(t *testing.T) {
 	ctx := context.Background()
-	dbPath := filepath.Join(t.TempDir(), "ateam.db")
+	dbPath := filepath.Join(t.TempDir(), "arbor.db")
 	hub, cleanup := setupTestHub(t, dbPath)
 	defer cleanup()
 
@@ -339,7 +339,7 @@ func TestMCPProtocolFlow(t *testing.T) {
 
 	// Helper connecting an official MCP SDK client to an official MCP SDK server over in-memory transport.
 	connectAgent := func(a *domain.Agent) (*sdkmcp.ClientSession, func()) {
-		srv := ateammcp.NewServer(hub, agentActor(a))
+		srv := arbormcp.NewServer(hub, agentActor(a))
 		ct, st := sdkmcp.NewInMemoryTransports()
 		srvSession, err := srv.Connect(ctx, st, nil)
 		if err != nil {
@@ -1490,7 +1490,7 @@ func TestFIFOToggleChangesRequestedAndRequeue(t *testing.T) {
 
 func TestAgentRunPaginationAndDelete(t *testing.T) {
 	ctx := context.Background()
-	hub, cleanup := setupTestHub(t, filepath.Join(t.TempDir(), "ateam.db"))
+	hub, cleanup := setupTestHub(t, filepath.Join(t.TempDir(), "arbor.db"))
 	defer cleanup()
 
 	team, err := hub.CreateTeam(ctx, humanActor(), service.CreateTeamInput{Name: "Runs Team"})
@@ -2386,7 +2386,7 @@ func TestMultipleDMSessionsLifecycleAndIsolation(t *testing.T) {
 		t.Fatalf("expected 2 messages in session 2, got %d", len(s2Msgs))
 	}
 
-	// Delete session 2 from ATeam; session 1 and agent's shared SessionID remain intact.
+	// Delete session 2 from Arbor; session 1 and agent's shared SessionID remain intact.
 	if _, err := hub.DeleteDMSession(ctx, humanActor(), team.ID, sess2.ID); err != nil {
 		t.Fatalf("delete sess2: %v", err)
 	}
@@ -2557,7 +2557,7 @@ func TestMultipleGroupSessionsLifecycleAndIsolation(t *testing.T) {
 		t.Fatalf("expected 2 messages in session 2, got %d", len(s2Msgs))
 	}
 
-	// Bind per-agent runtime session IDs to gs2 and verify DeleteGroupSession cleans ATeam only.
+	// Bind per-agent runtime session IDs to gs2 and verify DeleteGroupSession cleans Arbor only.
 	if err := hub.Store().UpsertGroupSessionAgentRuntimeID(ctx, team.ID, group.ID, gs2.ID, alice.ID, "alice_gs2_rt"); err != nil {
 		t.Fatalf("upsert alice binding: %v", err)
 	}

@@ -9,8 +9,8 @@ frontend/dist
 # go local
 bin/
 backend/bin/
-backend/ateam-server
-backend/ateam
+backend/arbor-server
+backend/arbor
 desktop/bin/
 desktop/frontend_dist/*
 !desktop/frontend_dist/.gitkeep
@@ -19,7 +19,7 @@ desktop/frontend_dist/*
 .git
 .gitignore
 .agents/
-.ateam-worktrees/
+.arbor-worktrees/
 .toolchain/
 .gomodcache/
 .gopath/

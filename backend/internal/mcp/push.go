@@ -7,14 +7,14 @@ import (
 	"time"
 
 	sdkmcp "github.com/modelcontextprotocol/go-sdk/mcp"
-	"github.com/songsong/ateam/backend/internal/broker"
-	"github.com/songsong/ateam/backend/internal/domain"
-	"github.com/songsong/ateam/backend/internal/service"
+	"github.com/songsong/arbor/backend/internal/broker"
+	"github.com/songsong/arbor/backend/internal/domain"
+	"github.com/songsong/arbor/backend/internal/service"
 )
 
 const (
-	ResourceInboxPending     = "ateam://inbox/pending"
-	ResourceApprovalsPending = "ateam://approvals/pending"
+	ResourceInboxPending     = "arbor://inbox/pending"
+	ResourceApprovalsPending = "arbor://approvals/pending"
 )
 
 func IsSupportedResourceURI(uri string) bool {
@@ -26,7 +26,7 @@ type registeredServer struct {
 	actor domain.Actor
 }
 
-// PushRouter bridges ATeam Broker events to subscribed MCP Server sessions via notifications/resources/updated.
+// PushRouter bridges Arbor Broker events to subscribed MCP Server sessions via notifications/resources/updated.
 type PushRouter struct {
 	hub *service.Hub
 	sub *broker.Subscriber

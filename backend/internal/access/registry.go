@@ -4,7 +4,7 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/songsong/ateam/backend/internal/domain"
+	"github.com/songsong/arbor/backend/internal/domain"
 )
 
 // Registry holds the active access plugins and IDE sync targets.

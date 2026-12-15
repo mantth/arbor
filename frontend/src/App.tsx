@@ -72,7 +72,7 @@ const RUN_PAGE_SIZE = 20;
 const LEFT_SIDEBAR_DEFAULT_WIDTH = 272;
 const LEFT_SIDEBAR_MIN_WIDTH = 220;
 const LEFT_SIDEBAR_MAX_WIDTH = 480;
-const LEFT_SIDEBAR_WIDTH_STORAGE_KEY = 'ateam.leftSidebarWidth';
+const LEFT_SIDEBAR_WIDTH_STORAGE_KEY = 'arbor.leftSidebarWidth';
 
 function clampLeftSidebarWidth(width: number): number {
   const viewportMax = Math.max(LEFT_SIDEBAR_MIN_WIDTH, window.innerWidth - 480);
@@ -152,14 +152,14 @@ export default function App() {
   const [sidebarOpen, setSidebarOpen] = useState(() => {
     if (window.matchMedia?.('(max-width: 767px)').matches) return false;
     try {
-      return localStorage.getItem('ateam.rightSidebarOpen') !== '0';
+      return localStorage.getItem('arbor.rightSidebarOpen') !== '0';
     } catch {
       return true;
     }
   });
   const [sidebarPanelId, setSidebarPanelId] = useState<string | null>(() => {
     try {
-      return localStorage.getItem('ateam.rightSidebarPanel') || defaultSidebarPanelId;
+      return localStorage.getItem('arbor.rightSidebarPanel') || defaultSidebarPanelId;
     } catch {
       return defaultSidebarPanelId;
     }
@@ -167,7 +167,7 @@ export default function App() {
   const [sidebarParams, setSidebarParams] = useState<SidebarPanelParams | null>(null);
   const [navCollapsed, setNavCollapsed] = useState(() => {
     try {
-      const saved = localStorage.getItem('ateam.navCollapsed');
+      const saved = localStorage.getItem('arbor.navCollapsed');
       if (saved !== null) return saved === '1';
       return window.innerWidth < 1024;
     } catch {
@@ -294,7 +294,7 @@ export default function App() {
   useEffect(() => {
     if (isMobile) return;
     try {
-      localStorage.setItem('ateam.rightSidebarOpen', sidebarOpen ? '1' : '0');
+      localStorage.setItem('arbor.rightSidebarOpen', sidebarOpen ? '1' : '0');
     } catch {
       // storage may be unavailable
     }
@@ -303,7 +303,7 @@ export default function App() {
   useEffect(() => {
     if (!sidebarPanelId) return;
     try {
-      localStorage.setItem('ateam.rightSidebarPanel', sidebarPanelId);
+      localStorage.setItem('arbor.rightSidebarPanel', sidebarPanelId);
     } catch {
       // storage may be unavailable
     }
@@ -312,7 +312,7 @@ export default function App() {
   useEffect(() => {
     if (isMobile) return;
     try {
-      localStorage.setItem('ateam.navCollapsed', navCollapsed ? '1' : '0');
+      localStorage.setItem('arbor.navCollapsed', navCollapsed ? '1' : '0');
     } catch {
       // storage may be unavailable
     }
@@ -495,7 +495,7 @@ export default function App() {
     setNavActionMenu(null);
     setActiveProjectKey(project.key);
     try {
-      localStorage.setItem(`ateam.activeProject.${project.team_id}`, project.key);
+      localStorage.setItem(`arbor.activeProject.${project.team_id}`, project.key);
     } catch {
       // storage may be unavailable
     }
@@ -776,7 +776,7 @@ export default function App() {
       setActiveProjectKey((prev) => {
         if (prev && ps.some((p) => p.key === prev)) return prev;
         try {
-          const saved = localStorage.getItem(`ateam.activeProject.${teamId}`);
+          const saved = localStorage.getItem(`arbor.activeProject.${teamId}`);
           if (saved && ps.some((p) => p.key === saved)) return saved;
         } catch {
           // storage may be unavailable
@@ -1267,7 +1267,7 @@ export default function App() {
               title={t('sidebarExpand')}
               className="relative mb-2 flex h-10 w-10 items-center justify-center rounded-xl transition hover:bg-slate-100 dark:hover:bg-slate-800"
             >
-              <img src="/icon.svg" alt="ATeam" className="h-8 w-8 rounded-xl" />
+              <img src="/icon.svg" alt="Arbor" className="h-8 w-8 rounded-xl" />
               <span className="absolute -bottom-0.5 -right-0.5 flex h-4 w-4 items-center justify-center rounded-full bg-white text-slate-500 shadow-sm dark:bg-slate-800 dark:text-slate-300">
                 <PanelLeftOpen className="h-2.5 w-2.5" />
               </span>
@@ -1574,9 +1574,9 @@ export default function App() {
             {/* Brand */}
             <div className="flex items-center justify-between px-5 py-5">
               <div className="flex items-center gap-2.5">
-                <img src="/icon.svg" alt="ATeam" className="h-9 w-9 rounded-xl" />
+                <img src="/icon.svg" alt="Arbor" className="h-9 w-9 rounded-xl" />
                 <div className="text-sm font-bold tracking-tight text-slate-900 dark:text-slate-50">
-                  ATeam Hub
+                  Arbor Hub
                 </div>
               </div>
               <div className="flex items-center gap-1.5">
@@ -2925,10 +2925,10 @@ export default function App() {
             <p className="text-xs text-slate-500 dark:text-slate-400">
               {t('tokenModalDesc1')}{' '}
               <span className="font-mono text-indigo-600 dark:text-indigo-400">
-                ateam-commander-dev
+                arbor-commander-dev
               </span>{' '}
               {t('tokenModalDesc2')}{' '}
-              <span className="font-mono">ATEAM_ADMIN_TOKEN</span> {t('tokenModalDesc3')}
+              <span className="font-mono">ARBOR_ADMIN_TOKEN</span> {t('tokenModalDesc3')}
             </p>
             <input
               value={tokenDraft}

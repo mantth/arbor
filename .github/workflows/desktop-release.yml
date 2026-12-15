@@ -1,4 +1,4 @@
-name: Build ATeam Desktop (Wails v3)
+name: Build Arbor Desktop (Wails v3)
 
 on:
   workflow_dispatch:
@@ -33,11 +33,11 @@ jobs:
       - name: Build Windows Desktop Binary
         working-directory: desktop
         run: |
-          go build -tags production -ldflags="-w -s -H windowsgui" -o bin/ateam-desktop-windows-amd64.exe .
+          go build -tags production -ldflags="-w -s -H windowsgui" -o bin/arbor-desktop-windows-amd64.exe .
       - uses: actions/upload-artifact@v4
         with:
-          name: ateam-desktop-windows-amd64
-          path: desktop/bin/ateam-desktop-windows-amd64.exe
+          name: arbor-desktop-windows-amd64
+          path: desktop/bin/arbor-desktop-windows-amd64.exe
 
   build-macos:
     name: macOS (arm64)
@@ -63,11 +63,11 @@ jobs:
       - name: Build macOS Desktop Binary
         working-directory: desktop
         run: |
-          go build -tags production -ldflags="-w -s" -o bin/ateam-desktop-darwin-arm64 .
+          go build -tags production -ldflags="-w -s" -o bin/arbor-desktop-darwin-arm64 .
       - uses: actions/upload-artifact@v4
         with:
-          name: ateam-desktop-darwin-arm64
-          path: desktop/bin/ateam-desktop-darwin-arm64
+          name: arbor-desktop-darwin-arm64
+          path: desktop/bin/arbor-desktop-darwin-arm64
 
   # build-linux:
   #   name: Linux (amd64)
@@ -97,8 +97,8 @@ jobs:
   #     - name: Build Linux Desktop Binary
   #       working-directory: desktop
   #       run: |
-  #         go build -tags production -ldflags="-w -s" -o bin/ateam-desktop-linux-amd64 .
+  #         go build -tags production -ldflags="-w -s" -o bin/arbor-desktop-linux-amd64 .
   #     - uses: actions/upload-artifact@v4
   #       with:
-  #         name: ateam-desktop-linux-amd64
-  #         path: desktop/bin/ateam-desktop-linux-amd64
+  #         name: arbor-desktop-linux-amd64
+  #         path: desktop/bin/arbor-desktop-linux-amd64

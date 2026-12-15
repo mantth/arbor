@@ -7,7 +7,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/songsong/ateam/backend/internal/domain"
+	"github.com/songsong/arbor/backend/internal/domain"
 )
 
 type CustomCmdAdapter struct{}
@@ -80,7 +80,7 @@ func (a *CustomCmdAdapter) Run(ctx context.Context, req RunRequest, onStart func
 	}
 
 	env := buildBaseEnv(req, mcpPath)
-	env = append(env, "ATEAM_PROMPT="+req.Prompt)
+	env = append(env, "ARBOR_PROMPT="+req.Prompt)
 
 	var finalOutput strings.Builder
 	pid, exitCode, runErr := runProcess(ctx, bin, args, req.WorkspaceDir, env, onStart, func(stream, line string) {

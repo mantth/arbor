@@ -7,35 +7,35 @@ import (
 	"path/filepath"
 	"time"
 
-	"github.com/songsong/ateam/backend/bootstrap"
+	"github.com/songsong/arbor/backend/bootstrap"
 	"github.com/wailsapp/wails/v3/pkg/application"
 	"github.com/wailsapp/wails/v3/pkg/events"
 )
 
 func resolveDesktopDataDir() string {
-	if custom := os.Getenv("ATEAM_DATA_DIR"); custom != "" {
+	if custom := os.Getenv("ARBOR_DATA_DIR"); custom != "" {
 		return custom
 	}
 	cfgDir, err := os.UserConfigDir()
 	if err != nil || cfgDir == "" {
 		home, _ := os.UserHomeDir()
-		return filepath.Join(home, ".ateam")
+		return filepath.Join(home, ".arbor")
 	}
-	return filepath.Join(cfgDir, "ATeam")
+	return filepath.Join(cfgDir, "Arbor")
 }
 
 func main() {
 	dataDir := resolveDesktopDataDir()
 	adminToken, err := bootstrap.EnsureLocalAdminToken(dataDir)
 	if err != nil {
-		log.Fatalf("[ateam-desktop] failed to prepare admin token: %v", err)
+		log.Fatalf("[arbor-desktop] failed to prepare admin token: %v", err)
 	}
 
-	// Start embedded ATeam engine on 127.0.0.1:0 (random local port).
+	// Start embedded Arbor engine on 127.0.0.1:0 (random local port).
 	engine, err := bootstrap.Start(context.Background(), bootstrap.Options{
 		Addr:                  "127.0.0.1:0",
 		DBDriver:              "sqlite",
-		DatabaseURL:           filepath.Join(dataDir, "ateam.db"),
+		DatabaseURL:           filepath.Join(dataDir, "arbor.db"),
 		StorageDir:            filepath.Join(dataDir, "files"),
 		LogsDir:               filepath.Join(dataDir, "logs"),
 		AdminToken:            adminToken,
@@ -46,7 +46,7 @@ func main() {
 		EnableLocalDispatcher: true,
 	})
 	if err != nil {
-		log.Fatalf("[ateam-desktop] failed to start embedded engine: %v", err)
+		log.Fatalf("[arbor-desktop] failed to start embedded engine: %v", err)
 	}
 
 	connInfo := ConnectionInfo{
@@ -61,7 +61,7 @@ func main() {
 	quitting := false
 
 	app := application.New(application.Options{
-		Name:        "ATeam",
+		Name:        "Arbor",
 		Description: "Local Multi-Agent Collaboration Hub",
 		Icon:        appIconPNG,
 		Services: []application.Service{
@@ -79,7 +79,7 @@ func main() {
 			ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
 			defer cancel()
 			if err := engine.Shutdown(ctx); err != nil {
-				log.Printf("[ateam-desktop] engine shutdown warning: %v", err)
+				log.Printf("[arbor-desktop] engine shutdown warning: %v", err)
 			}
 		},
 	})
@@ -87,7 +87,7 @@ func main() {
 
 	mainWindow := app.Window.NewWithOptions(application.WebviewWindowOptions{
 		Name:            "main",
-		Title:           "ATeam · Local Multi-Agent Hub",
+		Title:           "Arbor · Local Multi-Agent Hub",
 		Width:           1320,
 		Height:          860,
 		MinWidth:        980,
@@ -107,16 +107,16 @@ func main() {
 	// System Tray for background operation & quick actions.
 	tray := app.SystemTray.New()
 	tray.SetIcon(trayIconPNG)
-	tray.SetTooltip("ATeam · Local Multi-Agent Hub (" + engine.BaseURL() + ")")
+	tray.SetTooltip("Arbor · Local Multi-Agent Hub (" + engine.BaseURL() + ")")
 	trayMenu := app.NewMenu()
-	trayMenu.Add("Show ATeam").OnClick(func(ctx *application.Context) {
+	trayMenu.Add("Show Arbor").OnClick(func(ctx *application.Context) {
 		mainWindow.Show()
 		mainWindow.Focus()
 	})
 	mcpMenuItem := trayMenu.Add("Local MCP: " + connInfo.MCPURL)
 	mcpMenuItem.SetEnabled(false)
 	trayMenu.AddSeparator()
-	trayMenu.Add("Quit ATeam").OnClick(func(ctx *application.Context) {
+	trayMenu.Add("Quit Arbor").OnClick(func(ctx *application.Context) {
 		quitting = true
 		app.Quit()
 	})
@@ -133,6 +133,6 @@ func main() {
 	})
 
 	if err := app.Run(); err != nil {
-		log.Fatalf("[ateam-desktop] runtime error: %v", err)
+		log.Fatalf("[arbor-desktop] runtime error: %v", err)
 	}
 }

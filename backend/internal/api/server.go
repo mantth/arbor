@@ -9,19 +9,19 @@ import (
 	"strings"
 
 	"github.com/gin-gonic/gin"
-	"github.com/songsong/ateam/backend/internal/access"
-	"github.com/songsong/ateam/backend/internal/dispatcher"
-	"github.com/songsong/ateam/backend/internal/domain"
-	ateammcp "github.com/songsong/ateam/backend/internal/mcp"
-	"github.com/songsong/ateam/backend/internal/runtime"
-	"github.com/songsong/ateam/backend/internal/service"
+	"github.com/songsong/arbor/backend/internal/access"
+	"github.com/songsong/arbor/backend/internal/dispatcher"
+	"github.com/songsong/arbor/backend/internal/domain"
+	arbormcp "github.com/songsong/arbor/backend/internal/mcp"
+	"github.com/songsong/arbor/backend/internal/runtime"
+	"github.com/songsong/arbor/backend/internal/service"
 )
 
 type ctxKey string
 
 const (
 	actorCtxKey ctxKey = "actor"
-	actorGinKey        = "ateam.actor"
+	actorGinKey        = "arbor.actor"
 )
 
 type Server struct {
@@ -33,7 +33,7 @@ type Server struct {
 	adminToken      string
 	frontendDistDir string
 	engine          *gin.Engine
-	mcpRouter       *ateammcp.PushRouter
+	mcpRouter       *arbormcp.PushRouter
 }
 
 func NewServer(hub *service.Hub, adminToken, frontendDistDir string) *Server {
@@ -49,7 +49,7 @@ func NewServer(hub *service.Hub, adminToken, frontendDistDir string) *Server {
 		adminToken:      adminToken,
 		frontendDistDir: frontendDistDir,
 		engine:          engine,
-		mcpRouter:       ateammcp.NewPushRouter(hub),
+		mcpRouter:       arbormcp.NewPushRouter(hub),
 	}
 	accessRegistry := access.NewRegistry()
 	// Invalid manifest files are skipped; the built-in plugins remain usable.
@@ -136,14 +136,14 @@ func (s *Server) registerRoutes() {
 		v1.PATCH("/teams/:teamID/groups/:groupID", s.handleUpdateChatGroup)
 		v1.DELETE("/teams/:teamID/groups/:groupID", s.handleDeleteChatGroup)
 
-		// Group Sessions (ATeam-side conversation threads inside chat groups)
+		// Group Sessions (Arbor-side conversation threads inside chat groups)
 		v1.GET("/teams/:teamID/group-sessions", s.handleListGroupSessions)
 		v1.POST("/teams/:teamID/groups/:groupID/sessions", s.handleCreateGroupSession)
 		v1.PATCH("/teams/:teamID/group-sessions/:sessionID", s.handleUpdateGroupSession)
 		v1.POST("/teams/:teamID/group-sessions/:sessionID/agents/:agentID/reset", s.handleResetGroupSessionAgent)
 		v1.DELETE("/teams/:teamID/group-sessions/:sessionID", s.handleDeleteGroupSession)
 
-		// DM Sessions (ATeam-side private conversation threads per agent)
+		// DM Sessions (Arbor-side private conversation threads per agent)
 		v1.GET("/teams/:teamID/dm-sessions", s.handleListDMSessions)
 		v1.POST("/teams/:teamID/agents/:agentID/dm-sessions", s.handleCreateDMSession)
 		v1.PATCH("/teams/:teamID/dm-sessions/:sessionID", s.handleUpdateDMSession)
@@ -295,7 +295,7 @@ func extractToken(c *gin.Context) string {
 	if strings.HasPrefix(strings.ToLower(authz), "bearer ") {
 		return strings.TrimSpace(authz[7:])
 	}
-	if tok := strings.TrimSpace(c.GetHeader("X-ATeam-Token")); tok != "" {
+	if tok := strings.TrimSpace(c.GetHeader("X-Arbor-Token")); tok != "" {
 		return tok
 	}
 	if tok := strings.TrimSpace(c.Query("token")); tok != "" {
@@ -307,7 +307,7 @@ func extractToken(c *gin.Context) string {
 func (s *Server) corsMiddleware() gin.HandlerFunc {
 	return func(c *gin.Context) {
 		c.Header("Access-Control-Allow-Origin", "*")
-		c.Header("Access-Control-Allow-Headers", "Authorization, Content-Type, Accept, X-ATeam-Token, X-Actor-Name, Mcp-Session-Id, MCP-Protocol-Version, Mcp-Method, Mcp-Name, Last-Event-ID")
+		c.Header("Access-Control-Allow-Headers", "Authorization, Content-Type, Accept, X-Arbor-Token, X-Actor-Name, Mcp-Session-Id, MCP-Protocol-Version, Mcp-Method, Mcp-Name, Last-Event-ID")
 		c.Header("Access-Control-Expose-Headers", "Mcp-Session-Id, MCP-Protocol-Version")
 		c.Header("Access-Control-Allow-Methods", "GET, POST, PUT, PATCH, DELETE, OPTIONS")
 		if c.Request.Method == http.MethodOptions {
@@ -325,7 +325,7 @@ func (s *Server) handleSPAFallback(c *gin.Context) {
 		return
 	}
 	if s.frontendDistDir == "" {
-		c.JSON(http.StatusOK, gin.H{"service": "ateam-server", "status": "ok"})
+		c.JSON(http.StatusOK, gin.H{"service": "arbor-server", "status": "ok"})
 		return
 	}
 	clean := filepath.Clean(p)
@@ -339,7 +339,7 @@ func (s *Server) handleSPAFallback(c *gin.Context) {
 		c.File(indexPath)
 		return
 	}
-	c.JSON(http.StatusOK, gin.H{"service": "ateam-server", "status": "ok"})
+	c.JSON(http.StatusOK, gin.H{"service": "arbor-server", "status": "ok"})
 }
 
 func writeServiceError(c *gin.Context, err error) {

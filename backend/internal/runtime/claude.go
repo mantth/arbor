@@ -7,7 +7,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/songsong/ateam/backend/internal/domain"
+	"github.com/songsong/arbor/backend/internal/domain"
 )
 
 type ClaudeCodeAdapter struct{}

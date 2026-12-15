@@ -4,7 +4,7 @@ import (
 	"errors"
 	"testing"
 
-	"github.com/songsong/ateam/backend/internal/domain"
+	"github.com/songsong/arbor/backend/internal/domain"
 )
 
 func TestTerminalShellProbeAndResolve(t *testing.T) {

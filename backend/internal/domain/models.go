@@ -269,8 +269,8 @@ const (
 	RunChannelRoom  = "room"
 )
 
-// DMSession is an ATeam-side private conversation thread with a single agent.
-// Deleting it removes it from ATeam's sidebar only; any session state stored on
+// DMSession is an Arbor-side private conversation thread with a single agent.
+// Deleting it removes it from Arbor's sidebar only; any session state stored on
 // the agent runtime side is left untouched.
 type DMSession struct {
 	ID               string    `json:"id"`
@@ -285,9 +285,9 @@ type DMSession struct {
 	UpdatedAt        time.Time `json:"updated_at"`
 }
 
-// GroupSession is an ATeam-side conversation thread inside a chat group.
+// GroupSession is an Arbor-side conversation thread inside a chat group.
 // Each participating agent maps this session ID to its own runtime session ID.
-// Deleting it removes it from ATeam's sidebar only; agent-side sessions remain untouched.
+// Deleting it removes it from Arbor's sidebar only; agent-side sessions remain untouched.
 type GroupSession struct {
 	ID            string            `json:"id"`
 	TeamID        string            `json:"team_id"`

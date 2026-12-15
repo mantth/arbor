@@ -27,30 +27,30 @@ interface PreferencesContextValue {
 const PreferencesContext = createContext<PreferencesContextValue | null>(null);
 
 function detectInitialLang(): Lang {
-  const saved = localStorage.getItem('ateam_lang');
+  const saved = localStorage.getItem('arbor_lang');
   if (saved === 'zh' || saved === 'en') return saved;
   return navigator.language.toLowerCase().startsWith('zh') ? 'zh' : 'en';
 }
 
 function detectInitialTheme(): Theme {
-  const saved = localStorage.getItem('ateam_theme');
+  const saved = localStorage.getItem('arbor_theme');
   if (saved === 'light' || saved === 'dark') return saved;
   return window.matchMedia?.('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
 }
 
 function detectInitialSendShortcut(): SendShortcut {
-  const saved = localStorage.getItem('ateam_send_shortcut');
+  const saved = localStorage.getItem('arbor_send_shortcut');
   if (saved === 'enter' || saved === 'ctrl_enter') return saved;
   return 'enter';
 }
 
 function detectInitialPageSize(): number {
-  const saved = Number(localStorage.getItem('ateam_page_size'));
+  const saved = Number(localStorage.getItem('arbor_page_size'));
   if ([20, 30, 50, 80].includes(saved)) return saved;
   return 30;
 }
 
-const SIDEBAR_PANELS_STORAGE_KEY = 'ateam.sidebarDisabledPanels';
+const SIDEBAR_PANELS_STORAGE_KEY = 'arbor.sidebarDisabledPanels';
 
 function detectInitialDisabledSidebarPanels(): string[] {
   try {
@@ -75,13 +75,13 @@ export function AppPreferencesProvider({ children }: { children: ReactNode }) {
   );
 
   useEffect(() => {
-    localStorage.setItem('ateam_lang', lang);
+    localStorage.setItem('arbor_lang', lang);
     document.documentElement.lang = lang === 'zh' ? 'zh-CN' : 'en';
     document.title = translations[lang].appTitle;
   }, [lang]);
 
   useEffect(() => {
-    localStorage.setItem('ateam_theme', theme);
+    localStorage.setItem('arbor_theme', theme);
     const root = document.documentElement;
     if (theme === 'dark') {
       root.classList.add('dark');
@@ -93,11 +93,11 @@ export function AppPreferencesProvider({ children }: { children: ReactNode }) {
   }, [theme]);
 
   useEffect(() => {
-    localStorage.setItem('ateam_send_shortcut', sendShortcut);
+    localStorage.setItem('arbor_send_shortcut', sendShortcut);
   }, [sendShortcut]);
 
   useEffect(() => {
-    localStorage.setItem('ateam_page_size', String(messagePageSize));
+    localStorage.setItem('arbor_page_size', String(messagePageSize));
   }, [messagePageSize]);
 
   useEffect(() => {

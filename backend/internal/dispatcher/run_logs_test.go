@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/songsong/ateam/backend/internal/domain"
+	"github.com/songsong/arbor/backend/internal/domain"
 )
 
 func TestParseLegacyRunLogEntries(t *testing.T) {

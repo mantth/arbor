@@ -21,7 +21,7 @@ func TestSyncIDEMCPConfigMergeAndBackup(t *testing.T) {
 	if err != nil {
 		t.Fatalf("SyncIDEMCPConfig failed: %v", err)
 	}
-	if res.ServerKey != "ateam-backend-agent" {
+	if res.ServerKey != "arbor-backend-agent" {
 		t.Fatalf("unexpected server key: %s", res.ServerKey)
 	}
 	if res.BackupPath == "" {
@@ -44,9 +44,9 @@ func TestSyncIDEMCPConfigMergeAndBackup(t *testing.T) {
 	if _, ok := parsed.MCPServers["other-tool"]; !ok {
 		t.Fatalf("expected existing other-tool server to be preserved")
 	}
-	entry, ok := parsed.MCPServers["ateam-backend-agent"]
+	entry, ok := parsed.MCPServers["arbor-backend-agent"]
 	if !ok {
-		t.Fatalf("expected ateam-backend-agent entry")
+		t.Fatalf("expected arbor-backend-agent entry")
 	}
 	if entry["url"] != "http://127.0.0.1:18080/mcp" {
 		t.Fatalf("unexpected url: %v", entry["url"])

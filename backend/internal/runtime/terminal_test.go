@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/songsong/ateam/backend/internal/domain"
+	"github.com/songsong/arbor/backend/internal/domain"
 )
 
 func TestTerminalManagerStartInputAndStop(t *testing.T) {
@@ -38,7 +38,7 @@ func TestTerminalManagerStartInputAndStop(t *testing.T) {
 	_, events, cancel := m.Subscribe(agent.ID)
 	defer cancel()
 
-	if err := m.Write(agent.ID, []byte("echo ATeamTerminalProbe\n")); err != nil {
+	if err := m.Write(agent.ID, []byte("echo ArborTerminalProbe\n")); err != nil {
 		t.Fatalf("write terminal: %v", err)
 	}
 
@@ -47,7 +47,7 @@ func TestTerminalManagerStartInputAndStop(t *testing.T) {
 	for !found {
 		select {
 		case ev := <-events:
-			if ev.Type == "output" && strings.Contains(string(ev.Data), "ATeamTerminalProbe") {
+			if ev.Type == "output" && strings.Contains(string(ev.Data), "ArborTerminalProbe") {
 				found = true
 			}
 		case <-deadline:
@@ -111,10 +111,10 @@ func TestTerminalManagerSubmitPromptCompletionMarker(t *testing.T) {
 	body := `#!/bin/sh
 while IFS= read -r line; do
   case "$line" in
-    *ATEAM_DONE_*)
+    *ARBOR_DONE_*)
       suffix=$(printf '%s\n' "$line" | sed -n 's/.*` + "`" + `\([a-f0-9]\{10\}__\)` + "`" + `.*/\1/p')
       if [ -n "$suffix" ]; then
-        printf '__ATEAM_DONE_%s\n' "$suffix"
+        printf '__ARBOR_DONE_%s\n' "$suffix"
       fi
       ;;
   esac
@@ -143,7 +143,7 @@ done
 	if err != nil {
 		t.Fatalf("submit prompt: %v", err)
 	}
-	if regexp.MustCompile(`(?m)^__ATEAM_DONE_[0-9a-f]{10}__$`).MatchString(res.FinalOutput) {
+	if regexp.MustCompile(`(?m)^__ARBOR_DONE_[0-9a-f]{10}__$`).MatchString(res.FinalOutput) {
 		t.Fatalf("completion marker leaked into final output: %q", res.FinalOutput)
 	}
 }

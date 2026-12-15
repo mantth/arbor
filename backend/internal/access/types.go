@@ -1,11 +1,11 @@
 // Package access renders agent access/configuration snippets and sync targets
-// through a small plugin registry. Built-in plugins cover ATeam MCP and CLI
+// through a small plugin registry. Built-in plugins cover Arbor MCP and CLI
 // access; declarative manifest plugins can add more access methods.
 package access
 
 import (
-	"github.com/songsong/ateam/backend/internal/domain"
-	"github.com/songsong/ateam/backend/internal/runtime"
+	"github.com/songsong/arbor/backend/internal/domain"
+	"github.com/songsong/arbor/backend/internal/runtime"
 )
 
 // RenderContext contains everything a built-in or manifest plugin may expose.
@@ -43,7 +43,7 @@ type SyncContext struct {
 }
 
 // SyncTarget is an external client (IDE, editor, desktop app) that can receive
-// the agent's ATeam MCP configuration.
+// the agent's Arbor MCP configuration.
 type SyncTarget interface {
 	ID() string
 	Info() domain.IDEClientInfo

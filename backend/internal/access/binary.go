@@ -8,18 +8,18 @@ import (
 	"strings"
 )
 
-// AteamBinaryPath resolves the ATeam CLI that accompanies the running server.
-// ATEAM_BINARY can override it; otherwise the sibling binary is preferred over
+// ArborBinaryPath resolves the Arbor CLI that accompanies the running server.
+// ARBOR_BINARY can override it; otherwise the sibling binary is preferred over
 // a PATH lookup.
-func AteamBinaryPath() string {
-	if value := strings.TrimSpace(os.Getenv("ATEAM_BINARY")); value != "" {
+func ArborBinaryPath() string {
+	if value := strings.TrimSpace(os.Getenv("ARBOR_BINARY")); value != "" {
 		return value
 	}
 	if executable, err := os.Executable(); err == nil {
 		dir := filepath.Dir(executable)
-		candidates := []string{filepath.Join(dir, "ateam")}
+		candidates := []string{filepath.Join(dir, "arbor")}
 		if goruntime.GOOS == "windows" {
-			candidates = append(candidates, filepath.Join(dir, "ateam.exe"))
+			candidates = append(candidates, filepath.Join(dir, "arbor.exe"))
 		}
 		for _, candidate := range candidates {
 			if info, err := os.Stat(candidate); err == nil && !info.IsDir() {
@@ -27,8 +27,8 @@ func AteamBinaryPath() string {
 			}
 		}
 	}
-	if path, err := exec.LookPath("ateam"); err == nil {
+	if path, err := exec.LookPath("arbor"); err == nil {
 		return path
 	}
-	return "ateam"
+	return "arbor"
 }

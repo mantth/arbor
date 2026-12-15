@@ -12,7 +12,7 @@ import (
 	"time"
 
 	"github.com/mantth/go-acp/acp"
-	"github.com/songsong/ateam/backend/internal/domain"
+	"github.com/songsong/arbor/backend/internal/domain"
 )
 
 const defaultACPIdleTTL = 15 * time.Minute
@@ -668,7 +668,7 @@ func (a *ACPAdapter) acquireSession(
 	initCtx, initCancel := context.WithTimeout(ctx, 15*time.Second)
 	initResp, err := spawned.Initialize(initCtx, acp.InitializeRequest{
 		ProtocolVersion: acp.ProtocolVersion,
-		ClientInfo:      &acp.Implementation{Name: "ateam", Version: "0.1.0"},
+		ClientInfo:      &acp.Implementation{Name: "arbor", Version: "0.1.0"},
 	})
 	initCancel()
 	if err != nil {
@@ -750,7 +750,7 @@ func decodeACPLogJSON(raw json.RawMessage) any {
 }
 
 func buildACPMCPServers(req RunRequest, supportsHTTP bool) []acp.MCPServer {
-	serverName := "ateam-" + sanitizeServerKey(req.Agent.Name)
+	serverName := "arbor-" + sanitizeServerKey(req.Agent.Name)
 
 	if supportsHTTP && req.MCPServerURL != "" {
 		return []acp.MCPServer{
@@ -762,11 +762,11 @@ func buildACPMCPServers(req RunRequest, supportsHTTP bool) []acp.MCPServer {
 	}
 
 	if req.ServerURL != "" {
-		if ateamBin := resolveATeamCLIBinary(); ateamBin != "" {
+		if arborBin := resolveArborCLIBinary(); arborBin != "" {
 			return []acp.MCPServer{
 				acp.NewStdioMCPServer(
 					serverName,
-					ateamBin,
+					arborBin,
 					[]string{"mcp", "--server", req.ServerURL, "--token", req.AgentToken},
 				),
 			}
@@ -775,15 +775,15 @@ func buildACPMCPServers(req RunRequest, supportsHTTP bool) []acp.MCPServer {
 	return []acp.MCPServer{}
 }
 
-func resolveATeamCLIBinary() string {
-	if envBin := strings.TrimSpace(os.Getenv("ATEAM_CLI_BIN")); envBin != "" {
+func resolveArborCLIBinary() string {
+	if envBin := strings.TrimSpace(os.Getenv("ARBOR_CLI_BIN")); envBin != "" {
 		if abs, err := filepath.Abs(envBin); err == nil {
 			if _, err := os.Stat(abs); err == nil {
 				return abs
 			}
 		}
 	}
-	if resolved, err := exec.LookPath("ateam"); err == nil {
+	if resolved, err := exec.LookPath("arbor"); err == nil {
 		if abs, err := filepath.Abs(resolved); err == nil {
 			return abs
 		}
@@ -791,7 +791,7 @@ func resolveATeamCLIBinary() string {
 	}
 	if exe, err := os.Executable(); err == nil {
 		dir := filepath.Dir(exe)
-		for _, name := range []string{"ateam", "ateam.exe"} {
+		for _, name := range []string{"arbor", "arbor.exe"} {
 			cand := filepath.Join(dir, name)
 			if _, err := os.Stat(cand); err == nil {
 				return cand

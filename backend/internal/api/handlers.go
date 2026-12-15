@@ -13,7 +13,7 @@ import (
 	"strings"
 
 	"github.com/gin-gonic/gin"
-	"github.com/songsong/ateam/backend/internal/service"
+	"github.com/songsong/arbor/backend/internal/service"
 )
 
 func (s *Server) handleHealth(c *gin.Context) {

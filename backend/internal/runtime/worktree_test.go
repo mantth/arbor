@@ -16,10 +16,10 @@ func initTempGitRepo(t *testing.T) string {
 		t.Helper()
 		cmd := exec.Command("git", append([]string{"-C", dir}, args...)...)
 		cmd.Env = append(os.Environ(),
-			"GIT_AUTHOR_NAME=ATeamTest",
-			"GIT_AUTHOR_EMAIL=test@ateam.local",
-			"GIT_COMMITTER_NAME=ATeamTest",
-			"GIT_COMMITTER_EMAIL=test@ateam.local",
+			"GIT_AUTHOR_NAME=ArborTest",
+			"GIT_AUTHOR_EMAIL=test@arbor.local",
+			"GIT_COMMITTER_NAME=ArborTest",
+			"GIT_COMMITTER_EMAIL=test@arbor.local",
 		)
 		if out, err := cmd.CombinedOutput(); err != nil {
 			t.Fatalf("git %v failed: %v (%s)", args, err, string(out))
@@ -42,7 +42,7 @@ func TestWorktreeLifecycle(t *testing.T) {
 	if err != nil {
 		t.Fatalf("EnsureWorktree failed: %v", err)
 	}
-	if branch != "ateam/backend-agent" {
+	if branch != "arbor/backend-agent" {
 		t.Fatalf("unexpected branch: %s", branch)
 	}
 	if _, err := os.Stat(filepath.Join(wtPath, "README.md")); err != nil {
@@ -58,7 +58,7 @@ func TestWorktreeLifecycle(t *testing.T) {
 		t.Fatalf("expected identical worktree on reuse")
 	}
 
-	// Verify .ateam-worktrees/ does not dirty main repo status.
+	// Verify .arbor-worktrees/ does not dirty main repo status.
 	statusOut, err := exec.Command("git", "-C", repoDir, "status", "--porcelain").Output()
 	if err != nil {
 		t.Fatalf("git status failed: %v", err)

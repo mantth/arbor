@@ -5,7 +5,7 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/songsong/ateam/backend/internal/runtime"
+	"github.com/songsong/arbor/backend/internal/runtime"
 )
 
 func registerBuiltinPlugins(reg *Registry) {
@@ -37,7 +37,7 @@ func (p pluginFunc) Render(ctx RenderContext) (PluginConfig, error) {
 }
 
 func renderMCPStdio(ctx RenderContext) (PluginConfig, error) {
-	serverKey := "ateam-" + runtime.SanitizeServerKey(ctx.Agent.Name)
+	serverKey := "arbor-" + runtime.SanitizeServerKey(ctx.Agent.Name)
 	cfg := map[string]any{
 		"mcpServers": map[string]any{
 			serverKey: map[string]any{
@@ -61,7 +61,7 @@ func renderMCPStdio(ctx RenderContext) (PluginConfig, error) {
 }
 
 func renderMCPHTTP(ctx RenderContext) (PluginConfig, error) {
-	serverKey := "ateam-" + runtime.SanitizeServerKey(ctx.Agent.Name)
+	serverKey := "arbor-" + runtime.SanitizeServerKey(ctx.Agent.Name)
 	cfg := map[string]any{
 		"mcpServers": map[string]any{
 			serverKey: map[string]any{
@@ -95,8 +95,8 @@ func renderCLI(ctx RenderContext) (PluginConfig, error) {
 	var content string
 	if ctx.Lang == "en" {
 		content = fmt.Sprintf(`# Set environment variables once
-export ATEAM_SERVER="%s"
-export ATEAM_TOKEN="%s"
+export ARBOR_SERVER="%s"
+export ARBOR_TOKEN="%s"
 
 # 1. Pull offline backlog & unconsumed messages
 %s inbox
@@ -122,8 +122,8 @@ export ATEAM_TOKEN="%s"
 			server, token, bin, bin, bin, bin, bin, bin, bin, bin)
 	} else {
 		content = fmt.Sprintf(`# 配置环境变量（仅需配置一次）
-export ATEAM_SERVER="%s"
-export ATEAM_TOKEN="%s"
+export ARBOR_SERVER="%s"
+export ARBOR_TOKEN="%s"
 
 # 1. 拉取离线积压与未消费消息（自动恢复离线期间的投递）
 %s inbox
@@ -169,7 +169,7 @@ func localized(lang, zh, en string) string {
 func commandPath(path string) string {
 	path = strings.TrimSpace(path)
 	if path == "" {
-		return "ateam"
+		return "arbor"
 	}
 	if strings.ContainsAny(path, " \t'\"") {
 		return "'" + strings.ReplaceAll(path, "'", "'\\''") + "'"

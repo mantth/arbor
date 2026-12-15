@@ -14,16 +14,16 @@ import (
 var manifestIDPattern = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]*$`)
 
 // DefaultManifestDir returns the directory scanned for declarative access
-// plugins. ATEAM_ACCESS_PLUGINS_DIR overrides the per-user default.
+// plugins. ARBOR_ACCESS_PLUGINS_DIR overrides the per-user default.
 func DefaultManifestDir() string {
-	if dir := strings.TrimSpace(os.Getenv("ATEAM_ACCESS_PLUGINS_DIR")); dir != "" {
+	if dir := strings.TrimSpace(os.Getenv("ARBOR_ACCESS_PLUGINS_DIR")); dir != "" {
 		return dir
 	}
 	configDir, err := os.UserConfigDir()
 	if err != nil || configDir == "" {
 		return ""
 	}
-	return filepath.Join(configDir, "ateam", "access-plugins")
+	return filepath.Join(configDir, "arbor", "access-plugins")
 }
 
 type manifest struct {
@@ -59,7 +59,7 @@ func (p manifestPlugin) Render(ctx RenderContext) (PluginConfig, error) {
 		"{{agent_token}}", ctx.Agent.Token,
 		"{{team_id}}", ctx.Team.ID,
 		"{{team_name}}", ctx.Team.Name,
-		"{{ateam_binary}}", ctx.BinaryPath,
+		"{{arbor_binary}}", ctx.BinaryPath,
 	)
 	label := p.label
 	if localizedLabel := strings.TrimSpace(p.labels[ctx.Lang]); localizedLabel != "" {

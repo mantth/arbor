@@ -9,7 +9,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/songsong/ateam/backend/internal/domain"
+	"github.com/songsong/arbor/backend/internal/domain"
 )
 
 const (
@@ -87,7 +87,7 @@ func resolveIDEConfigPath(clientType string) (string, error) {
 	return "", fmt.Errorf("unsupported IDE client type: %s", clientType)
 }
 
-// SyncIDEMCPConfig merges the agent's ATeam MCP server entry into the target IDE's config file with automatic backup.
+// SyncIDEMCPConfig merges the agent's Arbor MCP server entry into the target IDE's config file with automatic backup.
 func SyncIDEMCPConfig(clientType, agentName, mcpURL, token, configPathOverride string) (SyncResult, error) {
 	cfgPath := strings.TrimSpace(configPathOverride)
 	if cfgPath == "" {
@@ -119,7 +119,7 @@ func SyncIDEMCPConfig(clientType, agentName, mcpURL, token, configPathOverride s
 		servers = make(map[string]any)
 	}
 
-	serverKey := "ateam-" + sanitizeServerKey(agentName)
+	serverKey := "arbor-" + sanitizeServerKey(agentName)
 	servers[serverKey] = map[string]any{
 		"type": "http",
 		"url":  mcpURL,

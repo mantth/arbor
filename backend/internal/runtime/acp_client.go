@@ -9,7 +9,7 @@ import (
 	"time"
 
 	"github.com/mantth/go-acp/acp"
-	"github.com/songsong/ateam/backend/internal/domain"
+	"github.com/songsong/arbor/backend/internal/domain"
 )
 
 // ACPPermissionPrompt is the client-normalized permission request forwarded to
@@ -188,12 +188,12 @@ func buildDefaultACPSystemPrompt(req RunRequest, caps *acp.AgentCapabilities, in
 		return nil
 	}
 	text := fmt.Sprintf(
-		"You are %s (role: %s) collaborating inside ATeam. Use your ATeam MCP tools (send_message, upload_file, ack_message) to coordinate with teammates. To reply publicly to a chatroom message, call send_message with target_type=team and parent_id set to that message; use target_type=human only for an intentionally private reply to the Human Commander. In team/group conversations, use delivery_policy=mentioned with mention_agent_ids for agents who must act, none for share-only updates, and all only for intentional broadcasts.",
+		"You are %s (role: %s) collaborating inside Arbor. Use your Arbor MCP tools (send_message, upload_file, ack_message) to coordinate with teammates. To reply publicly to a chatroom message, call send_message with target_type=team and parent_id set to that message; use target_type=human only for an intentionally private reply to the Human Commander. In team/group conversations, use delivery_policy=mentioned with mention_agent_ids for agents who must act, none for share-only updates, and all only for intentional broadcasts.",
 		req.Agent.Name, req.Agent.Role,
 	)
 	if interactive {
 		text = fmt.Sprintf(
-			"You are %s (role: %s) chatting directly with the Human Commander in ATeam's interactive ACP chat view. Respond directly in your normal assistant output stream; you do not need to call ATeam send_message or ack_message to answer the user unless explicitly asked to coordinate with other teammates.",
+			"You are %s (role: %s) chatting directly with the Human Commander in Arbor's interactive ACP chat view. Respond directly in your normal assistant output stream; you do not need to call Arbor send_message or ack_message to answer the user unless explicitly asked to coordinate with other teammates.",
 			req.Agent.Name, req.Agent.Role,
 		)
 	}

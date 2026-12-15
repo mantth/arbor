@@ -34,9 +34,9 @@ func main() {
 		os.Exit(1)
 	}
 
-	server := envOr("ATEAM_SERVER", "http://localhost:8080")
-	token := os.Getenv("ATEAM_TOKEN")
-	teamID := os.Getenv("ATEAM_TEAM")
+	server := envOr("ARBOR_SERVER", "http://localhost:8080")
+	token := os.Getenv("ARBOR_TOKEN")
+	teamID := os.Getenv("ARBOR_TEAM")
 	asJSON := false
 
 	// Parse leading global flags before subcommand.
@@ -137,15 +137,15 @@ func main() {
 }
 
 func printUsage() {
-	fmt.Println(`ATeam CLI & MCP Bridge — Multi-Agent Collaboration Hub
+	fmt.Println(`Arbor CLI & MCP Bridge — Multi-Agent Collaboration Hub
 
 Usage:
-  ateam [--server URL] [--token TOKEN] [--team TEAM_ID] [--json] <command> [args]
+  arbor [--server URL] [--token TOKEN] [--team TEAM_ID] [--json] <command> [args]
 
 Environment Variables:
-  ATEAM_SERVER   Backend URL (default: http://localhost:8080)
-  ATEAM_TOKEN    Agent token (at_...) or Commander admin token
-  ATEAM_TEAM     Team ID (optional for agents; auto-resolved from token)
+  ARBOR_SERVER   Backend URL (default: http://localhost:8080)
+  ARBOR_TOKEN    Agent token (at_...) or Commander admin token
+  ARBOR_TEAM     Team ID (optional for agents; auto-resolved from token)
 
 Commands:
   mcp            Run stdio MCP server (JSON-RPC 2.0 over stdin/stdout)
@@ -182,14 +182,14 @@ func (b bearerRoundTripper) RoundTrip(req *http.Request) (*http.Response, error)
 
 func (c *cliClient) cmdMCP(args []string) error {
 	fs := flag.NewFlagSet("mcp", flag.ExitOnError)
-	srv := fs.String("server", c.server, "ATeam server URL")
+	srv := fs.String("server", c.server, "Arbor server URL")
 	tok := fs.String("token", c.token, "Agent authentication token")
 	_ = fs.Parse(args)
 
 	c.server = strings.TrimRight(*srv, "/")
 	c.token = *tok
 	if c.token == "" {
-		return fmt.Errorf("missing token: pass --token or set ATEAM_TOKEN")
+		return fmt.Errorf("missing token: pass --token or set ARBOR_TOKEN")
 	}
 
 	ctx, stopSignals := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
@@ -226,7 +226,7 @@ func (c *cliClient) cmdMCP(args []string) error {
 
 	var localServer *sdkmcp.Server
 
-	// Connect to ateam-server using the official MCP Go SDK StreamableClientTransport
+	// Connect to arbor-server using the official MCP Go SDK StreamableClientTransport
 	// with Standalone SSE enabled so the server tracks real-time stream liveness
 	// and pushes notifications/resources/updated directly over SSE.
 	httpClient := &http.Client{
@@ -236,7 +236,7 @@ func (c *cliClient) cmdMCP(args []string) error {
 		},
 	}
 	client := sdkmcp.NewClient(&sdkmcp.Implementation{
-		Name:    "ateam-cli-bridge",
+		Name:    "arbor-cli-bridge",
 		Version: "1.0.0",
 	}, &sdkmcp.ClientOptions{
 		ResourceUpdatedHandler: func(notifyCtx context.Context, req *sdkmcp.ResourceUpdatedNotificationRequest) {
@@ -251,7 +251,7 @@ func (c *cliClient) cmdMCP(args []string) error {
 		HTTPClient: httpClient,
 	}, nil)
 	if err != nil {
-		return fmt.Errorf("connect to ateam MCP server (%s/mcp): %w", c.server, err)
+		return fmt.Errorf("connect to arbor MCP server (%s/mcp): %w", c.server, err)
 	}
 	defer remoteSession.Close()
 
@@ -264,7 +264,7 @@ func (c *cliClient) cmdMCP(args []string) error {
 	// Expose discovered tools and subscribable resources over stdin/stdout using the official MCP Go SDK StdioTransport
 	// with MCP protocol-level KeepAlive pings to detect frozen/dead local IDE clients.
 	localServer = sdkmcp.NewServer(&sdkmcp.Implementation{
-		Name:    "ateam-mcp",
+		Name:    "arbor-mcp",
 		Version: "1.0.0",
 	}, &sdkmcp.ServerOptions{
 		KeepAlive:                 25 * time.Second,
@@ -345,7 +345,7 @@ func (c *cliClient) cmdTeams(args []string) error {
 		}
 		return c.printRaw(raw)
 	}
-	return fmt.Errorf("usage: ateam teams [list|create]")
+	return fmt.Errorf("usage: arbor teams [list|create]")
 }
 
 func (c *cliClient) cmdProjects(args []string) error {
@@ -378,7 +378,7 @@ func (c *cliClient) cmdProjects(args []string) error {
 		}
 		return c.printRaw(raw)
 	}
-	return fmt.Errorf("usage: ateam projects [list|create]")
+	return fmt.Errorf("usage: arbor projects [list|create]")
 }
 
 func (c *cliClient) cmdAgents(args []string) error {
@@ -434,7 +434,7 @@ func (c *cliClient) cmdAgents(args []string) error {
 		}
 		return c.printRaw(raw)
 	default:
-		return fmt.Errorf("usage: ateam agents [list|create|policy]")
+		return fmt.Errorf("usage: arbor agents [list|create|policy]")
 	}
 }
 
@@ -451,7 +451,7 @@ func (c *cliClient) cmdWake(args []string) error {
 		target = strings.TrimSpace(fs.Arg(0))
 	}
 	if target == "" {
-		return fmt.Errorf("usage: ateam wake --agent <id-or-name>")
+		return fmt.Errorf("usage: arbor wake --agent <id-or-name>")
 	}
 	raw, err := c.doJSON(http.MethodPost, fmt.Sprintf("/api/v1/teams/%s/agents/%s/dispatch", teamID, url.PathEscape(target)), nil)
 	if err != nil {
@@ -577,7 +577,7 @@ func (c *cliClient) cmdSearch(args []string) error {
 
 func (c *cliClient) cmdEditMessage(args []string) error {
 	if len(args) == 0 {
-		return fmt.Errorf("usage: ateam edit <message_id> [--title '...'] [--body '...'] [--kind '...']")
+		return fmt.Errorf("usage: arbor edit <message_id> [--title '...'] [--body '...'] [--kind '...']")
 	}
 	teamID, err := c.resolveTeamID()
 	if err != nil {
@@ -610,7 +610,7 @@ func (c *cliClient) cmdEditMessage(args []string) error {
 
 func (c *cliClient) cmdDeleteMessage(args []string) error {
 	if len(args) == 0 {
-		return fmt.Errorf("usage: ateam delete <message_id>")
+		return fmt.Errorf("usage: arbor delete <message_id>")
 	}
 	teamID, err := c.resolveTeamID()
 	if err != nil {
@@ -675,12 +675,12 @@ func (c *cliClient) cmdWatch(args []string) error {
 	watchURL := "/api/v1/teams/" + teamID + "/inbox?" + watchQuery.Encode()
 
 	seen := map[string]bool{}
-	fmt.Fprintf(os.Stderr, "[ateam watch] connected to team %s (recovering offline inbox & watching)...\n", teamID)
+	fmt.Fprintf(os.Stderr, "[arbor watch] connected to team %s (recovering offline inbox & watching)...\n", teamID)
 
 	for {
 		raw, err := c.doJSON(http.MethodGet, watchURL, nil)
 		if err != nil {
-			fmt.Fprintf(os.Stderr, "[ateam watch] poll error: %v\n", err)
+			fmt.Fprintf(os.Stderr, "[arbor watch] poll error: %v\n", err)
 		} else {
 			var resp struct {
 				Items []struct {
@@ -791,7 +791,7 @@ func (c *cliClient) cmdFiles(args []string) error {
 	switch args[0] {
 	case "upload":
 		if len(args) < 2 {
-			return fmt.Errorf("usage: ateam files upload <filepath> [--desc '...']")
+			return fmt.Errorf("usage: arbor files upload <filepath> [--desc '...']")
 		}
 		path := args[1]
 		fs := flag.NewFlagSet("files upload", flag.ExitOnError)
@@ -805,7 +805,7 @@ func (c *cliClient) cmdFiles(args []string) error {
 		return nil
 	case "download":
 		if len(args) < 2 {
-			return fmt.Errorf("usage: ateam files download <file_id> [--out <path>]")
+			return fmt.Errorf("usage: arbor files download <file_id> [--out <path>]")
 		}
 		fileID := args[1]
 		fs := flag.NewFlagSet("files download", flag.ExitOnError)
@@ -838,7 +838,7 @@ func (c *cliClient) cmdFiles(args []string) error {
 		return err
 	case "delete":
 		if len(args) < 2 {
-			return fmt.Errorf("usage: ateam files delete <file_id>")
+			return fmt.Errorf("usage: arbor files delete <file_id>")
 		}
 		_, err := c.doJSON(http.MethodDelete, fmt.Sprintf("/api/v1/teams/%s/files/%s", teamID, args[1]), nil)
 		if err != nil {
@@ -847,7 +847,7 @@ func (c *cliClient) cmdFiles(args []string) error {
 		fmt.Printf("deleted file_id=%s\n", args[1])
 		return nil
 	default:
-		return fmt.Errorf("usage: ateam files [list|upload|download|delete]")
+		return fmt.Errorf("usage: arbor files [list|upload|download|delete]")
 	}
 }
 
@@ -896,7 +896,7 @@ func (c *cliClient) cmdApprovals(args []string) error {
 	}
 	if args[0] == "review" {
 		if len(args) < 2 {
-			return fmt.Errorf("usage: ateam approvals review <approval_id> --decision approved|rejected|changes_requested [--note '...']")
+			return fmt.Errorf("usage: arbor approvals review <approval_id> --decision approved|rejected|changes_requested [--note '...']")
 		}
 		appID := args[1]
 		fs := flag.NewFlagSet("approvals review", flag.ExitOnError)
@@ -912,7 +912,7 @@ func (c *cliClient) cmdApprovals(args []string) error {
 		}
 		return c.printRaw(raw)
 	}
-	return fmt.Errorf("usage: ateam approvals [list|review]")
+	return fmt.Errorf("usage: arbor approvals [list|review]")
 }
 
 // ---------- HTTP Helpers ----------
@@ -932,7 +932,7 @@ func (c *cliClient) resolveTeamID() (string, error) {
 		c.teamID = me.TeamID
 		return c.teamID, nil
 	}
-	return "", fmt.Errorf("team_id not resolved: pass --team or set ATEAM_TEAM")
+	return "", fmt.Errorf("team_id not resolved: pass --team or set ARBOR_TEAM")
 }
 
 func (c *cliClient) uploadLocalFile(teamID, path, desc string) (string, error) {

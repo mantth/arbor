@@ -5,8 +5,8 @@ GO ?= $(shell which go 2>/dev/null || echo /home/songsong/.cache/go-toolchain/bi
 build: build-backend build-frontend
 
 build-backend:
-	cd backend && $(GO) build -o ../bin/ateam-server ./cmd/ateam-server
-	cd backend && $(GO) build -o ../bin/ateam ./cmd/ateam
+	cd backend && $(GO) build -o ../bin/arbor-server ./cmd/arbor-server
+	cd backend && $(GO) build -o ../bin/arbor ./cmd/arbor
 
 build-frontend:
 	cd frontend && npm run build
@@ -16,13 +16,13 @@ sync-desktop-assets: build-frontend
 	cp -R frontend/dist/* desktop/frontend_dist/
 
 build-desktop: sync-desktop-assets
-	cd desktop && $(GO) build -tags production -ldflags="-w -s" -o ../bin/ateam-desktop .
+	cd desktop && $(GO) build -tags production -ldflags="-w -s" -o ../bin/arbor-desktop .
 
 test:
 	cd backend && $(GO) test -v ./...
 
 run-server: build-backend
-	./bin/ateam-server
+	./bin/arbor-server
 
 dev-frontend:
 	cd frontend && npm run dev

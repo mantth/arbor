@@ -8,10 +8,10 @@ import (
 	"time"
 
 	"github.com/redis/go-redis/v9"
-	"github.com/songsong/ateam/backend/internal/domain"
+	"github.com/songsong/arbor/backend/internal/domain"
 )
 
-const redisChannel = "ateam:events"
+const redisChannel = "arbor:events"
 
 type Subscriber struct {
 	TeamID string // empty means all teams (Human Commander view)
@@ -254,7 +254,7 @@ func (b *Broker) IsOnline(agentID string, lastSeen *time.Time) bool {
 	}
 	if b.rdb != nil {
 		ctx, cancel := context.WithTimeout(context.Background(), 500*time.Millisecond)
-		n, err := b.rdb.Exists(ctx, "ateam:presence:"+agentID).Result()
+		n, err := b.rdb.Exists(ctx, "arbor:presence:"+agentID).Result()
 		cancel()
 		if err == nil && n > 0 {
 			return true
@@ -346,7 +346,7 @@ func (b *Broker) setRedisPresence(agentID string) {
 		return
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
-	_ = b.rdb.Set(ctx, "ateam:presence:"+agentID, "1", b.onlineTTL).Err()
+	_ = b.rdb.Set(ctx, "arbor:presence:"+agentID, "1", b.onlineTTL).Err()
 	cancel()
 }
 
@@ -355,6 +355,6 @@ func (b *Broker) delRedisPresence(agentID string) {
 		return
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
-	_ = b.rdb.Del(ctx, "ateam:presence:"+agentID).Err()
+	_ = b.rdb.Del(ctx, "arbor:presence:"+agentID).Err()
 	cancel()
 }

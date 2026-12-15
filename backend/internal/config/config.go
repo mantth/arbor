@@ -33,23 +33,23 @@ func Load() Config {
 		}
 	}
 	if dbURL == "" && driver == "sqlite" {
-		dbURL = getEnv("SQLITE_PATH", "./data/ateam.db")
+		dbURL = getEnv("SQLITE_PATH", "./data/arbor.db")
 	}
 
 	leaseSec := getEnvInt("DELIVERY_LEASE_SECONDS", 300)
 	onlineSec := getEnvInt("AGENT_ONLINE_TTL_SECONDS", 45)
-	runRetentionDays := getEnvNonNegativeInt("ATEAM_RUN_RETENTION_DAYS", 14)
-	runMaxPerTeam := getEnvNonNegativeInt("ATEAM_RUN_MAX_PER_TEAM", 200)
-	mcpPort := getEnvNonNegativeInt("ATEAM_MCP_PORT", 0)
+	runRetentionDays := getEnvNonNegativeInt("ARBOR_RUN_RETENTION_DAYS", 14)
+	runMaxPerTeam := getEnvNonNegativeInt("ARBOR_RUN_MAX_PER_TEAM", 200)
+	mcpPort := getEnvNonNegativeInt("ARBOR_MCP_PORT", 0)
 
 	return Config{
-		Addr:             getEnv("ATEAM_ADDR", ":8080"),
+		Addr:             getEnv("ARBOR_ADDR", ":8080"),
 		DBDriver:         driver,
 		DatabaseURL:      dbURL,
 		RedisURL:         getEnv("REDIS_URL", ""),
-		StorageDir:       getEnv("ATEAM_STORAGE_DIR", "./data/files"),
-		AdminToken:       getEnv("ATEAM_ADMIN_TOKEN", "ateam-commander-dev"),
-		FrontendDistDir:  getEnv("ATEAM_FRONTEND_DIST", "../frontend/dist"),
+		StorageDir:       getEnv("ARBOR_STORAGE_DIR", "./data/files"),
+		AdminToken:       getEnv("ARBOR_ADMIN_TOKEN", "arbor-commander-dev"),
+		FrontendDistDir:  getEnv("ARBOR_FRONTEND_DIST", "../frontend/dist"),
 		LeaseTimeout:     time.Duration(leaseSec) * time.Second,
 		OnlineTTL:        time.Duration(onlineSec) * time.Second,
 		RunRetentionDays: runRetentionDays,

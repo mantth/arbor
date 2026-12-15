@@ -5,7 +5,7 @@ import (
 	"errors"
 	"strings"
 
-	"github.com/songsong/ateam/backend/internal/domain"
+	"github.com/songsong/arbor/backend/internal/domain"
 	"gorm.io/gorm"
 )
 

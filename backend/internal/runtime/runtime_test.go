@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/songsong/ateam/backend/internal/domain"
+	"github.com/songsong/arbor/backend/internal/domain"
 )
 
 func TestRedactTokens(t *testing.T) {
@@ -71,7 +71,7 @@ func TestCustomCmdAdapterRunAndRedaction(t *testing.T) {
 		ServerURL:    "http://127.0.0.1:19999",
 		MCPServerURL: "http://127.0.0.1:19999/mcp",
 		AgentToken:   "at_111122223333444455556666",
-		ExtraArgs:    []string{"-c", `echo "prompt=$1 mcp=$ATEAM_MCP_URL tok=$ATEAM_TOKEN"`, "--", "{{prompt}}"},
+		ExtraArgs:    []string{"-c", `echo "prompt=$1 mcp=$ARBOR_MCP_URL tok=$ARBOR_TOKEN"`, "--", "{{prompt}}"},
 	}
 
 	res, err := adapter.Run(context.Background(), req, nil, func(c LogChunk) {

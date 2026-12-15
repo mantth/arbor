@@ -42,7 +42,7 @@ interface Props {
 }
 
 const TERMINAL_RUNTIMES = new Set(['claude_code', 'codex', 'custom_cmd']);
-const TERMINAL_SHELL_STORAGE_KEY = 'ateam.terminalShellId';
+const TERMINAL_SHELL_STORAGE_KEY = 'arbor.terminalShellId';
 
 export function isTerminalAgent(agent: Agent): boolean {
   return (

@@ -6,11 +6,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/songsong/ateam/backend/internal/broker"
-	"github.com/songsong/ateam/backend/internal/domain"
-	"github.com/songsong/ateam/backend/internal/runtime"
-	"github.com/songsong/ateam/backend/internal/service"
-	"github.com/songsong/ateam/backend/internal/store"
+	"github.com/songsong/arbor/backend/internal/broker"
+	"github.com/songsong/arbor/backend/internal/domain"
+	"github.com/songsong/arbor/backend/internal/runtime"
+	"github.com/songsong/arbor/backend/internal/service"
+	"github.com/songsong/arbor/backend/internal/store"
 )
 
 func TestSupervisorInteractivePermissionLifecycle(t *testing.T) {

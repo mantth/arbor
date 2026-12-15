@@ -1,4 +1,4 @@
-# ATeam Development Guidelines
+# Arbor Development Guidelines
 
 ## UI 文案与信息层级
 

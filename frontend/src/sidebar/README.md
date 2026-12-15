@@ -16,7 +16,7 @@ need to change.
 
 The Settings page lists every registered panel and can enable or disable it.
 The selection is stored in this browser under
-`ateam.sidebarDisabledPanels`; at least one panel must stay enabled. Feature
+`arbor.sidebarDisabledPanels`; at least one panel must stay enabled. Feature
 entry points such as "Open Terminal" or "Diff" automatically re-enable their
 panel if it was previously disabled.
 

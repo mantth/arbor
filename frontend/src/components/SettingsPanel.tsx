@@ -75,7 +75,7 @@ export function SettingsPanel({ health, wsConnected, onConnectionChanged }: Prop
   const [profiles, setProfiles] = useState<ServerProfile[]>(() => getServerProfiles());
   const [activeId, setActiveId] = useState<string>(() => getActiveProfileId());
   const [localWebToken, setLocalWebToken] = useState<string>(() =>
-    localStorage.getItem('ateam_token') || 'ateam-commander-dev',
+    localStorage.getItem('arbor_token') || 'arbor-commander-dev',
   );
   const [copiedKey, setCopiedKey] = useState('');
 
@@ -171,7 +171,7 @@ export function SettingsPanel({ health, wsConnected, onConnectionChanged }: Prop
   const handleSaveLocalToken = () => {
     const trimmed = localWebToken.trim();
     if (!trimmed) return;
-    localStorage.setItem('ateam_token', trimmed);
+    localStorage.setItem('arbor_token', trimmed);
     if (activeId === LOCAL_PROFILE_ID) {
       setStoredToken(trimmed);
       onConnectionChanged();
@@ -450,8 +450,8 @@ export function SettingsPanel({ health, wsConnected, onConnectionChanged }: Prop
                   ? '编辑远程后端配置'
                   : 'Edit Remote Backend'
                 : isZh
-                  ? '新增远程 ATeam 后端'
-                  : 'Add Remote ATeam Backend'}
+                  ? '新增远程 Arbor 后端'
+                  : 'Add Remote Arbor Backend'}
             </div>
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
               <div>
@@ -476,7 +476,7 @@ export function SettingsPanel({ health, wsConnected, onConnectionChanged }: Prop
                   required
                   value={formUrl}
                   onChange={(e) => setFormUrl(e.target.value)}
-                  placeholder="https://ateam.example.com or http://192.168.1.10:8080"
+                  placeholder="https://arbor.example.com or http://192.168.1.10:8080"
                   className="w-full rounded-xl border border-transparent bg-white px-3 py-2 font-mono text-xs dark:border-transparent dark:bg-slate-900"
                 />
               </div>
@@ -490,7 +490,7 @@ export function SettingsPanel({ health, wsConnected, onConnectionChanged }: Prop
                 required
                 value={formToken}
                 onChange={(e) => setFormToken(e.target.value)}
-                placeholder="ateam-commander-dev"
+                placeholder="arbor-commander-dev"
                 className="w-full rounded-xl border border-transparent bg-white px-3 py-2 font-mono text-xs dark:border-transparent dark:bg-slate-900"
               />
             </div>

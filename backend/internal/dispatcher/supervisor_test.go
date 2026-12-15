@@ -10,11 +10,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/songsong/ateam/backend/internal/broker"
-	"github.com/songsong/ateam/backend/internal/domain"
-	"github.com/songsong/ateam/backend/internal/runtime"
-	"github.com/songsong/ateam/backend/internal/service"
-	"github.com/songsong/ateam/backend/internal/store"
+	"github.com/songsong/arbor/backend/internal/broker"
+	"github.com/songsong/arbor/backend/internal/domain"
+	"github.com/songsong/arbor/backend/internal/runtime"
+	"github.com/songsong/arbor/backend/internal/service"
+	"github.com/songsong/arbor/backend/internal/store"
 )
 
 func setupTestSupervisor(t *testing.T) (*service.Hub, *Supervisor, domain.Actor) {
@@ -370,7 +370,7 @@ func TestSupervisorAutoDispatchAndRunHistory(t *testing.T) {
 		ApproverScope: domain.ApproverScopeAnyMember,
 		RuntimeType:   domain.RuntimeCustomCmd,
 		BinaryPath:    "/bin/sh",
-		ExtraArgs:     []string{"-c", `echo "handled:$ATEAM_AGENT_NAME:$ATEAM_DELIVERY_ID"`},
+		ExtraArgs:     []string{"-c", `echo "handled:$ARBOR_AGENT_NAME:$ARBOR_DELIVERY_ID"`},
 		AutoDispatch:  true,
 	})
 	if err != nil {
@@ -445,7 +445,7 @@ func TestSupervisorDispatchesOnlyMentionedAgents(t *testing.T) {
 			ApprovalMode: domain.ApprovalModeAuto,
 			RuntimeType:  domain.RuntimeCustomCmd,
 			BinaryPath:   "/bin/sh",
-			ExtraArgs:    []string{"-c", "echo handled:$ATEAM_AGENT_NAME"},
+			ExtraArgs:    []string{"-c", "echo handled:$ARBOR_AGENT_NAME"},
 			AutoDispatch: true,
 		})
 		if err != nil {

@@ -1,8 +1,8 @@
 # Binaries & build outputs
 bin/
 backend/bin/
-backend/ateam-server
-backend/ateam
+backend/arbor-server
+backend/arbor
 desktop/bin/
 desktop/frontend_dist/*
 !desktop/frontend_dist/.gitkeep

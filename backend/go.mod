@@ -1,4 +1,4 @@
-module github.com/songsong/ateam/backend
+module github.com/songsong/arbor/backend
 
 go 1.25.0
 

@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/songsong/ateam/backend/internal/domain"
+	"github.com/songsong/arbor/backend/internal/domain"
 )
 
 func testRenderContext() RenderContext {
@@ -23,7 +23,7 @@ func testRenderContext() RenderContext {
 		},
 		ServerURL:  "http://127.0.0.1:8080",
 		MCPURL:     "http://127.0.0.1:8080/mcp",
-		BinaryPath: "/opt/ateam/bin/ateam",
+		BinaryPath: "/opt/arbor/bin/arbor",
 		Lang:       "en",
 	}
 }
@@ -40,7 +40,7 @@ func TestBuiltinPlugins(t *testing.T) {
 	if cfg[0].ID != "mcp-stdio" || cfg[1].ID != "mcp-http" || cfg[2].ID != "cli" {
 		t.Fatalf("unexpected plugin order: %v %v %v", cfg[0].ID, cfg[1].ID, cfg[2].ID)
 	}
-	if !strings.Contains(cfg[0].Content, "/opt/ateam/bin/ateam") {
+	if !strings.Contains(cfg[0].Content, "/opt/arbor/bin/arbor") {
 		t.Fatalf("stdio config missing resolved binary: %s", cfg[0].Content)
 	}
 	if !strings.Contains(cfg[0].Content, "at_secret1234567890abcdef") {

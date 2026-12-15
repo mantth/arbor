@@ -1,9 +1,9 @@
-module github.com/songsong/ateam/desktop
+module github.com/songsong/arbor/desktop
 
 go 1.26.0
 
 require (
-	github.com/songsong/ateam/backend v0.0.0
+	github.com/songsong/arbor/backend v0.0.0
 	github.com/wailsapp/wails/v3 v3.1.0
 )
 
@@ -80,4 +80,4 @@ require (
 	modernc.org/sqlite v1.44.3 // indirect
 )
 
-replace github.com/songsong/ateam/backend => ../backend
+replace github.com/songsong/arbor/backend => ../backend

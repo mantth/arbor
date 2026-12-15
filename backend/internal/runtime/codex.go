@@ -7,7 +7,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/songsong/ateam/backend/internal/domain"
+	"github.com/songsong/arbor/backend/internal/domain"
 )
 
 type CodexAdapter struct{}
@@ -19,7 +19,7 @@ func NewCodexAdapter() *CodexAdapter {
 func (a *CodexAdapter) Type() string  { return domain.RuntimeCodex }
 func (a *CodexAdapter) Label() string { return "OpenAI Codex CLI" }
 func (a *CodexAdapter) Description() string {
-	return "OpenAI Codex CLI (codex exec with JSON streaming and ATeam MCP/env injection)"
+	return "OpenAI Codex CLI (codex exec with JSON streaming and Arbor MCP/env injection)"
 }
 
 func (a *CodexAdapter) Detect(ctx context.Context, binaryOverride string) domain.DetectedRuntime {
@@ -62,10 +62,10 @@ func (a *CodexAdapter) Run(ctx context.Context, req RunRequest, onStart func(pid
 	}
 	// Pass inline Codex MCP server override if MCPServerURL is available.
 	if req.MCPServerURL != "" {
-		serverKey := "ateam_" + strings.ReplaceAll(sanitizeServerKey(req.Agent.Name), "-", "_")
+		serverKey := "arbor_" + strings.ReplaceAll(sanitizeServerKey(req.Agent.Name), "-", "_")
 		args = append(args,
 			"-c", fmt.Sprintf(`mcp_servers.%s.url="%s"`, serverKey, req.MCPServerURL),
-			"-c", fmt.Sprintf(`mcp_servers.%s.bearer_token_env_var="ATEAM_TOKEN"`, serverKey),
+			"-c", fmt.Sprintf(`mcp_servers.%s.bearer_token_env_var="ARBOR_TOKEN"`, serverKey),
 		)
 	}
 	for _, extra := range req.ExtraArgs {

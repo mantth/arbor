@@ -8,10 +8,10 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/songsong/ateam/backend/internal/domain"
+	"github.com/songsong/arbor/backend/internal/domain"
 )
 
-const worktreeDirName = ".ateam-worktrees"
+const worktreeDirName = ".arbor-worktrees"
 
 // EnsureWorktree creates or reuses an isolated git worktree for the given agent inside repoDir.
 func EnsureWorktree(ctx context.Context, repoDir, agentName string) (string, string, error) {
@@ -23,9 +23,9 @@ func EnsureWorktree(ctx context.Context, repoDir, agentName string) (string, str
 	safeName := sanitizeServerKey(agentName)
 	wtRoot := filepath.Join(repoRoot, worktreeDirName)
 	wtPath := filepath.Join(wtRoot, safeName)
-	branch := "ateam/" + safeName
+	branch := "arbor/" + safeName
 
-	// Ensure .ateam-worktrees/ is ignored locally via .git/info/exclude so the repo stays clean.
+	// Ensure .arbor-worktrees/ is ignored locally via .git/info/exclude so the repo stays clean.
 	_ = ensureGitExclude(ctx, repoRoot, worktreeDirName+"/")
 
 	// Reuse if worktree directory already exists and has a .git marker.
@@ -66,7 +66,7 @@ func GetWorktreeStatus(ctx context.Context, repoDir, agentName string) (domain.W
 	}
 	safeName := sanitizeServerKey(agentName)
 	wtPath := filepath.Join(repoRoot, worktreeDirName, safeName)
-	branch := "ateam/" + safeName
+	branch := "arbor/" + safeName
 	st := domain.WorktreeStatus{
 		RepoRoot:     repoRoot,
 		WorktreePath: wtPath,

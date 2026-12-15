@@ -16,13 +16,13 @@ import (
 	"sync"
 	"time"
 
-	"github.com/songsong/ateam/backend/internal/api"
-	"github.com/songsong/ateam/backend/internal/broker"
-	"github.com/songsong/ateam/backend/internal/config"
-	"github.com/songsong/ateam/backend/internal/dispatcher"
-	"github.com/songsong/ateam/backend/internal/runtime"
-	"github.com/songsong/ateam/backend/internal/service"
-	"github.com/songsong/ateam/backend/internal/store"
+	"github.com/songsong/arbor/backend/internal/api"
+	"github.com/songsong/arbor/backend/internal/broker"
+	"github.com/songsong/arbor/backend/internal/config"
+	"github.com/songsong/arbor/backend/internal/dispatcher"
+	"github.com/songsong/arbor/backend/internal/runtime"
+	"github.com/songsong/arbor/backend/internal/service"
+	"github.com/songsong/arbor/backend/internal/store"
 )
 
 const settingKeyMCPPort = "mcp_port"
@@ -48,7 +48,7 @@ type Options struct {
 
 func OptionsFromEnv() Options {
 	cfg := config.Load()
-	logsDir := os.Getenv("ATEAM_LOGS_DIR")
+	logsDir := os.Getenv("ARBOR_LOGS_DIR")
 	if logsDir == "" {
 		logsDir = filepath.Join(filepath.Dir(cfg.StorageDir), "logs")
 	}
@@ -67,8 +67,8 @@ func OptionsFromEnv() Options {
 		RunTimeout:            10 * time.Minute,
 		RunRetentionDays:      cfg.RunRetentionDays,
 		RunMaxPerTeam:         cfg.RunMaxPerTeam,
-		SeedDemo:              os.Getenv("ATEAM_NO_SEED") != "true",
-		EnableLocalDispatcher: os.Getenv("ATEAM_DISABLE_LOCAL_DISPATCHER") != "true",
+		SeedDemo:              os.Getenv("ARBOR_NO_SEED") != "true",
+		EnableLocalDispatcher: os.Getenv("ARBOR_DISABLE_LOCAL_DISPATCHER") != "true",
 	}
 }
 
@@ -158,7 +158,7 @@ func Start(ctx context.Context, opts Options) (*App, error) {
 
 	if opts.SeedDemo {
 		if err := hub.SeedDemoIfEmpty(ctx); err != nil {
-			log.Printf("[ateam] warning: demo seed failed: %v", err)
+			log.Printf("[arbor] warning: demo seed failed: %v", err)
 		}
 	}
 
@@ -224,7 +224,7 @@ func Start(ctx context.Context, opts Options) (*App, error) {
 	}
 	if initialMCPPort >= 1024 && initialMCPPort <= 65535 {
 		if err := app.bindMCPPortLocked(initialMCPPort); err != nil {
-			log.Printf("[ateam] warning: failed to bind saved MCP port %d, falling back to %s: %v", initialMCPPort, baseURL, err)
+			log.Printf("[arbor] warning: failed to bind saved MCP port %d, falling back to %s: %v", initialMCPPort, baseURL, err)
 			app.mcpPort = initialMCPPort
 			app.mcpBaseURL = baseURL
 			app.mcpFallbackErr = err.Error()
@@ -233,7 +233,7 @@ func Start(ctx context.Context, opts Options) (*App, error) {
 	app.syncMCPURLTargets(app.MCPURL())
 
 	go func() {
-		log.Printf("[ateam] listening on %s (base=%s, mcp=%s, db=%s, broker=%s, local_dispatcher=%v)",
+		log.Printf("[arbor] listening on %s (base=%s, mcp=%s, db=%s, broker=%s, local_dispatcher=%v)",
 			ln.Addr().String(), baseURL, app.MCPURL(), st.Driver(), br.Backend(), opts.EnableLocalDispatcher)
 		if err := httpSrv.Serve(ln); err != nil && !errors.Is(err, http.ErrServerClosed) {
 			app.errCh <- err
@@ -314,7 +314,7 @@ func (a *App) UpdateMCPPort(ctx context.Context, port int) (api.MCPSettings, err
 	if cb != nil {
 		cb(settings.MCPURL)
 	}
-	log.Printf("[ateam] MCP port updated: configured=%d active=%d url=%s", settings.Port, settings.ActivePort, settings.MCPURL)
+	log.Printf("[arbor] MCP port updated: configured=%d active=%d url=%s", settings.Port, settings.ActivePort, settings.MCPURL)
 	return settings, nil
 }
 
@@ -347,7 +347,7 @@ func (a *App) bindMCPPortLocked(port int) error {
 
 	go func() {
 		if err := srv.Serve(ln); err != nil && !errors.Is(err, http.ErrServerClosed) {
-			log.Printf("[ateam] dedicated MCP listener (%s) stopped: %v", addr, err)
+			log.Printf("[arbor] dedicated MCP listener (%s) stopped: %v", addr, err)
 		}
 	}()
 	return nil

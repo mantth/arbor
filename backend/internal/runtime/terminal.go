@@ -13,7 +13,7 @@ import (
 
 	"github.com/aymanbagabas/go-pty"
 	"github.com/google/uuid"
-	"github.com/songsong/ateam/backend/internal/domain"
+	"github.com/songsong/arbor/backend/internal/domain"
 )
 
 const (
@@ -119,7 +119,7 @@ func NewTerminalManager() *TerminalManager {
 	}
 }
 
-// SetServerURL is used to inject ATeam MCP connection details into terminal processes.
+// SetServerURL is used to inject Arbor MCP connection details into terminal processes.
 func (m *TerminalManager) SetServerURL(baseURL string) {
 	m.mu.Lock()
 	m.serverURL = strings.TrimRight(strings.TrimSpace(baseURL), "/")
@@ -297,7 +297,7 @@ func (m *TerminalManager) Start(agent domain.Agent, cols, rows int) (TerminalSta
 	st.mu.Lock()
 	st.session = sess
 	st.status = status
-	st.history = []byte("\r\n\x1b[90m[ateam] terminal started · " + status.Command + "\x1b[0m\r\n")
+	st.history = []byte("\r\n\x1b[90m[arbor] terminal started · " + status.Command + "\x1b[0m\r\n")
 	st.broadcastLocked(TerminalEvent{
 		Type:   "state",
 		Status: copyTerminalStatus(st.status),
@@ -713,10 +713,10 @@ func (m *TerminalManager) terminalCommand(agent domain.Agent) (string, []string,
 			bin = "codex"
 		}
 		if req.MCPServerURL != "" {
-			serverKey := "ateam_" + strings.ReplaceAll(sanitizeServerKey(agent.Name), "-", "_")
+			serverKey := "arbor_" + strings.ReplaceAll(sanitizeServerKey(agent.Name), "-", "_")
 			args = append(args,
 				"-c", fmt.Sprintf(`mcp_servers.%s.url="%s"`, serverKey, req.MCPServerURL),
-				"-c", fmt.Sprintf(`mcp_servers.%s.bearer_token_env_var="ATEAM_TOKEN"`, serverKey),
+				"-c", fmt.Sprintf(`mcp_servers.%s.bearer_token_env_var="ARBOR_TOKEN"`, serverKey),
 			)
 		}
 		args = append(args, agent.ExtraArgs...)
@@ -811,8 +811,8 @@ func (m *TerminalManager) SubmitPrompt(
 	text := prompt
 	if agent.RuntimeType != domain.RuntimeCustomCmd {
 		suffix := strings.ReplaceAll(uuid.NewString(), "-", "")[:10]
-		marker = "__ATEAM_DONE_" + suffix + "__"
-		text = prompt + "\n\n[ATeam control] When this turn is completely finished, print the completion token formed by concatenating `__ATEAM_DONE_` and `" +
+		marker = "__ARBOR_DONE_" + suffix + "__"
+		text = prompt + "\n\n[Arbor control] When this turn is completely finished, print the completion token formed by concatenating `__ARBOR_DONE_` and `" +
 			suffix + "__` on its own line. Do not print it before all work is done."
 	}
 

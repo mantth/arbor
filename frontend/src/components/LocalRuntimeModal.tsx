@@ -209,8 +209,8 @@ export function LocalRuntimeModal({ team, agent, onClose, onSaved }: Props) {
               onChange={(e) => setTerminalCommand(e.target.value)}
               title={
                 isZh
-                  ? '私聊「终端 CLI」模式手动启动时使用；留空则按运行方式自动生成（ACP/远程 Agent 需填写）。支持 {{workspace}}、{{mcp_url}}、{{mcp_config}} 等占位符和 ATEAM_TOKEN 等环境变量。'
-                  : 'Used when manually starting Terminal CLI in a private chat. Leave empty to derive it from the runtime (ACP/remote agents need this field to enable Terminal mode). Supports {{workspace}}, {{mcp_url}}, {{mcp_config}}, and ATEAM_TOKEN-style env vars.'
+                  ? '私聊「终端 CLI」模式手动启动时使用；留空则按运行方式自动生成（ACP/远程 Agent 需填写）。支持 {{workspace}}、{{mcp_url}}、{{mcp_config}} 等占位符和 ARBOR_TOKEN 等环境变量。'
+                  : 'Used when manually starting Terminal CLI in a private chat. Leave empty to derive it from the runtime (ACP/remote agents need this field to enable Terminal mode). Supports {{workspace}}, {{mcp_url}}, {{mcp_config}}, and ARBOR_TOKEN-style env vars.'
               }
               placeholder={
                 runtimeType === 'acp'

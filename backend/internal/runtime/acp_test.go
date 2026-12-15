@@ -10,7 +10,7 @@ import (
 	"testing"
 
 	"github.com/mantth/go-acp/acp"
-	"github.com/songsong/ateam/backend/internal/domain"
+	"github.com/songsong/arbor/backend/internal/domain"
 )
 
 const mockACPAgentPy = `
@@ -259,7 +259,7 @@ func TestBuildACPMCPServersStdioFallback(t *testing.T) {
 	if _, err := os.Stat(binary); err != nil {
 		t.Skipf("skipping: shell binary %q not available", binary)
 	}
-	t.Setenv("ATEAM_CLI_BIN", binary)
+	t.Setenv("ARBOR_CLI_BIN", binary)
 	req := RunRequest{
 		Agent:        domain.Agent{Name: "stdio-agent"},
 		ServerURL:    "http://127.0.0.1:18080",

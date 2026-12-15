@@ -6,7 +6,7 @@ import type { Agent, Team } from '../types';
 import { sidebarPanels } from './registry';
 import type { SidebarPanelParams } from './types';
 
-const WIDTH_STORAGE_KEY = 'ateam.rightSidebarWidths';
+const WIDTH_STORAGE_KEY = 'arbor.rightSidebarWidths';
 const RESIZE_MIN = 340;
 const RESIZE_MAX = 960;
 

@@ -2,15 +2,15 @@ services:
   postgres:
     image: postgres:16-alpine
     environment:
-      POSTGRES_USER: ateam
-      POSTGRES_PASSWORD: ateam_password
-      POSTGRES_DB: ateam
+      POSTGRES_USER: arbor
+      POSTGRES_PASSWORD: arbor_password
+      POSTGRES_DB: arbor
     ports:
       - "5432:5432"
     volumes:
       - pg_data:/var/lib/postgresql/data
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U ateam"]
+      test: ["CMD-SHELL", "pg_isready -U arbor"]
       interval: 5s
       timeout: 5s
       retries: 10
@@ -27,7 +27,7 @@ services:
       timeout: 5s
       retries: 10
 
-  ateam-server:
+  arbor-server:
     build:
       context: .
       dockerfile: deploy/Dockerfile.backend
@@ -37,27 +37,27 @@ services:
       redis:
         condition: service_healthy
     environment:
-      ATEAM_ADDR: ":8080"
+      ARBOR_ADDR: ":8080"
       DB_DRIVER: "postgres"
-      DATABASE_URL: "postgres://ateam:ateam_password@postgres:5432/ateam?sslmode=disable"
+      DATABASE_URL: "postgres://arbor:arbor_password@postgres:5432/arbor?sslmode=disable"
       REDIS_URL: "redis://redis:6379/0"
-      ATEAM_STORAGE_DIR: "/app/data/files"
-      ATEAM_ADMIN_TOKEN: "${ATEAM_ADMIN_TOKEN:-ateam-commander-dev}"
+      ARBOR_STORAGE_DIR: "/app/data/files"
+      ARBOR_ADMIN_TOKEN: "${ARBOR_ADMIN_TOKEN:-arbor-commander-dev}"
     ports:
       - "8080:8080"
     volumes:
-      - ateam_files:/app/data
+      - arbor_files:/app/data
 
-  ateam-web:
+  arbor-web:
     build:
       context: .
       dockerfile: deploy/Dockerfile.frontend
     depends_on:
-      - ateam-server
+      - arbor-server
     ports:
       - "3000:80"
 
 volumes:
   pg_data:
   redis_data:
-  ateam_files:
+  arbor_files:

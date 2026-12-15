@@ -16,9 +16,9 @@ import (
 	"time"
 
 	"github.com/google/uuid"
-	"github.com/songsong/ateam/backend/internal/broker"
-	"github.com/songsong/ateam/backend/internal/domain"
-	"github.com/songsong/ateam/backend/internal/store"
+	"github.com/songsong/arbor/backend/internal/broker"
+	"github.com/songsong/arbor/backend/internal/domain"
+	"github.com/songsong/arbor/backend/internal/store"
 )
 
 var (
@@ -787,7 +787,7 @@ func (h *Hub) UpdateDMSession(ctx context.Context, actor domain.Actor, teamID, s
 	return updated, nil
 }
 
-// DeleteDMSession removes the DM session entry from ATeam only. Any session
+// DeleteDMSession removes the DM session entry from Arbor only. Any session
 // state persisted on the agent runtime side is never deleted.
 func (h *Hub) DeleteDMSession(ctx context.Context, actor domain.Actor, teamID, sessionID string) (*domain.DMSession, error) {
 	if err := h.AssertTeamAccess(actor, teamID); err != nil {
@@ -964,7 +964,7 @@ func (h *Hub) UpdateGroupSession(ctx context.Context, actor domain.Actor, teamID
 	return updated, nil
 }
 
-// DeleteGroupSession removes the group session entry from ATeam only. Agent-side
+// DeleteGroupSession removes the group session entry from Arbor only. Agent-side
 // sessions are never deleted. Returns the removed session and the agent IDs that
 // had local runtime bindings so the caller can release idle local ACP slots.
 func (h *Hub) DeleteGroupSession(ctx context.Context, actor domain.Actor, teamID, sessionID string) (*domain.GroupSession, []string, error) {
@@ -993,7 +993,7 @@ func (h *Hub) DeleteGroupSession(ctx context.Context, actor domain.Actor, teamID
 	return sess, agentIDs, nil
 }
 
-// ResetDMSession clears the bound agent runtime session ID for an ATeam DM
+// ResetDMSession clears the bound agent runtime session ID for an Arbor DM
 // session so the next turn starts a fresh session on the agent side.
 func (h *Hub) ResetDMSession(ctx context.Context, actor domain.Actor, teamID, sessionID string) (*domain.DMSession, error) {
 	if err := h.AssertTeamAccess(actor, teamID); err != nil {
@@ -2736,7 +2736,7 @@ func (h *Hub) sendSystemNotice(ctx context.Context, teamID, recipientAgentID, pa
 		Project:        project,
 		SenderType:     domain.ActorSystem,
 		SenderID:       "system",
-		SenderName:     "ATeam Hub",
+		SenderName:     "Arbor Hub",
 		TargetType:     domain.TargetAgent,
 		TargetAgentIDs: []string{rec.ID},
 		Kind:           kind,

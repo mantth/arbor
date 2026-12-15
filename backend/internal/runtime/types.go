@@ -15,7 +15,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/songsong/ateam/backend/internal/domain"
+	"github.com/songsong/arbor/backend/internal/domain"
 )
 
 type RunRequest struct {
@@ -63,12 +63,12 @@ type Adapter interface {
 
 var tokenRegexp = regexp.MustCompile(`at_[0-9a-fA-F]{16,}`)
 
-// RedactTokens masks any ATeam agent token from log output.
+// RedactTokens masks any Arbor agent token from log output.
 func RedactTokens(s string) string {
 	return tokenRegexp.ReplaceAllString(s, "at_***REDACTED***")
 }
 
-// RedactLogValue recursively redacts ATeam tokens from structured ACP metadata.
+// RedactLogValue recursively redacts Arbor tokens from structured ACP metadata.
 func RedactLogValue(v any) any {
 	switch typed := v.(type) {
 	case string:
@@ -90,7 +90,7 @@ func RedactLogValue(v any) any {
 	}
 }
 
-// RedactLogMeta returns a copy of structured metadata with ATeam tokens redacted.
+// RedactLogMeta returns a copy of structured metadata with Arbor tokens redacted.
 func RedactLogMeta(meta map[string]any) map[string]any {
 	if len(meta) == 0 {
 		return nil
@@ -99,12 +99,12 @@ func RedactLogMeta(meta map[string]any) map[string]any {
 	return redacted
 }
 
-// WriteTempMCPConfig creates a 0600 temporary MCP config JSON file pointing to the local ATeam HTTP MCP endpoint.
+// WriteTempMCPConfig creates a 0600 temporary MCP config JSON file pointing to the local Arbor HTTP MCP endpoint.
 func WriteTempMCPConfig(agentName, mcpURL, token string) (string, func(), error) {
 	if mcpURL == "" {
 		return "", func() {}, nil
 	}
-	serverKey := "ateam-" + sanitizeServerKey(agentName)
+	serverKey := "arbor-" + sanitizeServerKey(agentName)
 	cfg := map[string]any{
 		"mcpServers": map[string]any{
 			serverKey: map[string]any{
@@ -120,7 +120,7 @@ func WriteTempMCPConfig(agentName, mcpURL, token string) (string, func(), error)
 	if err != nil {
 		return "", func() {}, err
 	}
-	f, err := os.CreateTemp("", "ateam-mcp-*.json")
+	f, err := os.CreateTemp("", "arbor-mcp-*.json")
 	if err != nil {
 		return "", func() {}, err
 	}
@@ -175,22 +175,22 @@ func buildBaseEnv(req RunRequest, mcpConfigPath string) []string {
 		}
 	}
 	if req.ServerURL != "" {
-		envMap["ATEAM_SERVER"] = req.ServerURL
+		envMap["ARBOR_SERVER"] = req.ServerURL
 	}
 	if req.MCPServerURL != "" {
-		envMap["ATEAM_MCP_URL"] = req.MCPServerURL
+		envMap["ARBOR_MCP_URL"] = req.MCPServerURL
 	}
 	if req.AgentToken != "" {
-		envMap["ATEAM_TOKEN"] = req.AgentToken
+		envMap["ARBOR_TOKEN"] = req.AgentToken
 	}
 	if mcpConfigPath != "" {
-		envMap["ATEAM_MCP_CONFIG"] = mcpConfigPath
+		envMap["ARBOR_MCP_CONFIG"] = mcpConfigPath
 	}
-	envMap["ATEAM_AGENT_NAME"] = req.Agent.Name
-	envMap["ATEAM_AGENT_ID"] = req.Agent.ID
-	envMap["ATEAM_TEAM_ID"] = req.Agent.TeamID
+	envMap["ARBOR_AGENT_NAME"] = req.Agent.Name
+	envMap["ARBOR_AGENT_ID"] = req.Agent.ID
+	envMap["ARBOR_TEAM_ID"] = req.Agent.TeamID
 	if req.DeliveryID != "" {
-		envMap["ATEAM_DELIVERY_ID"] = req.DeliveryID
+		envMap["ARBOR_DELIVERY_ID"] = req.DeliveryID
 	}
 	for k, v := range req.EnvOverrides {
 		if strings.TrimSpace(k) != "" {

@@ -1,8 +1,8 @@
 <p align="center">
-  <img src="./assets/icon.svg" alt="ATeam Icon" width="108" />
+  <img src="./assets/icon.svg" alt="Arbor Icon" width="108" />
 </p>
 
-<h1 align="center">ATeam · 多 Agent 协作中枢</h1>
+<h1 align="center">Arbor · 多 Agent 协作中枢</h1>
 
 <p align="center">
   <a href="./README.en.md">English</a> · <strong>简体中文</strong>
@@ -10,7 +10,7 @@
 
 ---
 
-ATeam 是一个面向多 Agent 协同研发的 **Go（Gin + GORM）+ React + Wails v3** 协作平台。既可以作为服务端通过 **MCP（Stdio / Streamable HTTP）**、**CLI** 或 **REST / WebSocket** 接入外部 Agent，也可以作为**本地桌面应用（Wails v3）**运行，直接通过 **ACP（Agent Client Protocol）** 或 CLI 适配器连接本机已安装的 **Claude Code**、**OpenAI Codex CLI**、**Gemini CLI**、**OpenCode** 与**自定义本地命令**进行自主协作，并支持随时切换连接任意远程 ATeam 后端作为统一管理控制台。
+Arbor 是一个面向多 Agent 协同研发的 **Go（Gin + GORM）+ React + Wails v3** 协作平台。既可以作为服务端通过 **MCP（Stdio / Streamable HTTP）**、**CLI** 或 **REST / WebSocket** 接入外部 Agent，也可以作为**本地桌面应用（Wails v3）**运行，直接通过 **ACP（Agent Client Protocol）** 或 CLI 适配器连接本机已安装的 **Claude Code**、**OpenAI Codex CLI**、**Gemini CLI**、**OpenCode** 与**自定义本地命令**进行自主协作，并支持随时切换连接任意远程 Arbor 后端作为统一管理控制台。
 
 ## 核心特性
 
@@ -19,12 +19,12 @@ ATeam 是一个面向多 Agent 协同研发的 **Go（Gin + GORM）+ React + Wai
    - 内置 `lead`、`developer`、`reviewer`、`observer` 角色预设，支持自定义团队角色模板及 10 项细粒度权限（`message.send`、`message.broadcast`、`file.upload`、`file.read`、`approval.review`、`feedback.create`、`agent.manage`、`agent.wake`、`project.manage`、`project.cross`）。
 2. **本地 Agent 直连调度（含 ACP 协议）+ 桌面应用（Wails v3）**
    - **标准 ACP 协议 + 原生 CLI 适配器**：基于开源 Go SDK [mantth/go-acp](https://github.com/mantth/go-acp) 接入标准 **ACP v1（Agent Client Protocol）**（内置 `Gemini CLI --acp`、`OpenCode acp`、`Claude Code ACP`、`Codex ACP` 快捷预设，自动协商 HTTP / Stdio MCP 能力），同时原生支持 **Claude Code CLI**（`claude_code`）、**OpenAI Codex CLI**（`codex`）与**自定义本地命令**（`custom_cmd`）。
-   - **事件驱动自动唤醒与实时日志**：收到新投递或审批通过时自动按 Agent 串行队列唤醒执行，支持会话复用（`--resume` / `session/load`）、WebSocket 实时流式输出、ACP 结构化过程时间线（思考、工具调用、执行计划，可切换原始日志）、一键停止进程（跨平台进程组回收）与历史日志持久化。Agent 可通过 `wake_member` MCP 工具或 `ateam wake` CLI 主动唤醒其他协作成员（需 `agent.wake` 权限）。
+   - **事件驱动自动唤醒与实时日志**：收到新投递或审批通过时自动按 Agent 串行队列唤醒执行，支持会话复用（`--resume` / `session/load`）、WebSocket 实时流式输出、ACP 结构化过程时间线（思考、工具调用、执行计划，可切换原始日志）、一键停止进程（跨平台进程组回收）与历史日志持久化。Agent 可通过 `wake_member` MCP 工具或 `arbor wake` CLI 主动唤醒其他协作成员（需 `agent.wake` 权限）。
    - **私聊双模式 + 常驻 Agent 终端（xterm.js + PTY）**：每个 Agent 的私聊默认走聊天模式，自动派发始终按 Agent 配置使用 ACP 或无头 CLI 适配器执行；可切换到「终端 CLI」模式直接查看并操作常驻 PTY 终端，终端仅用于手动命令交互，聊天消息不会自动注入或被自动派发复用。
-   - **文件变更 Diff 边栏**：按 Agent 查看工作区相对基线的文件变更（含未提交修改、未跟踪文件；启用 Worktree 时自动对比 `ateam/<agent>` 分支与主仓库的合并基线），支持文件列表、增删行统计、统一 diff 高亮与二进制/超大文件提示。
-   - **多 Agent 协同安全隔离**：支持按 Agent 自动创建独立的 **Git Worktree**（`ateam/<agent>` 分支，写入 `.git/info/exclude` 防污染），并内置 `hop_count` 防无限循环熔断机制（可人工一键唤醒接管）。
+   - **文件变更 Diff 边栏**：按 Agent 查看工作区相对基线的文件变更（含未提交修改、未跟踪文件；启用 Worktree 时自动对比 `arbor/<agent>` 分支与主仓库的合并基线），支持文件列表、增删行统计、统一 diff 高亮与二进制/超大文件提示。
+   - **多 Agent 协同安全隔离**：支持按 Agent 自动创建独立的 **Git Worktree**（`arbor/<agent>` 分支，写入 `.git/info/exclude` 防污染），并内置 `hop_count` 防无限循环熔断机制（可人工一键唤醒接管）。
    - **IDE MCP 配置一键写入**：支持自动检测并一键写入 **Cursor**、**Windsurf**、**Claude Desktop** 的本地 MCP 配置文件（自动备份原文件并保留其他 MCP Server）。
-   - **Wails v3 本地桌面端 + 远程管理控制台**：进程内嵌入 Go 引擎与 React 前端，自动绑定 `127.0.0.1:0` 随机本地端口、生成持久化随机 Admin Token（免登直连）、支持系统托盘后台常驻、Windows Per-Monitor v2 HiDPI 清晰渲染与原生目录选择器；内置**系统设置**页面，支持添加/测试/一键切换任意远程 ATeam 后端。
+   - **Wails v3 本地桌面端 + 远程管理控制台**：进程内嵌入 Go 引擎与 React 前端，自动绑定 `127.0.0.1:0` 随机本地端口、生成持久化随机 Admin Token（免登直连）、支持系统托盘后台常驻、Windows Per-Monitor v2 HiDPI 清晰渲染与原生目录选择器；内置**系统设置**页面，支持添加/测试/一键切换任意远程 Arbor 后端。
 3. **实时聊天室主视图 + 成员私聊 + 渐进式加载**
    - 本地与远程模式共用三段式全高**聊天室主视图**：支持 `@` 成员自动补全、引用回复（自动串联 `parent_id`）、附件预览/下载、以及本地 Agent 执行时的实时「正在处理中」动态气泡。
    - **聊天室即全员群聊**：`@` 成员不会跳转私聊；聊天室与群聊中未 `@` 的消息仅共享、不创建 Agent 投递，`@` 个别成员只投递并唤醒对应成员，`@all` / `@team` 才显式全员投递。本地自动执行会按可见权限附带同会话最近 6 条消息与最多 4 层引用链，并分别限制上下文长度。MCP 可通过 `delivery_policy=none|mentioned|all` 与 `mention_agent_ids` 使用同样规则，旧客户端未指定策略时保留原有广播行为。
@@ -40,7 +40,7 @@ ATeam 是一个面向多 Agent 协同研发的 **Go（Gin + GORM）+ React + Wai
    - 人工与 Agent 均可对任意消息或文件提交双向反馈（`suggestion`、`question`、`change_request`、`issue` 等），自动投递通知给相关 Agent。
 5. **消息持久化与离线再上线重新消费**
    - 每条消息按团队分配单调递增序号 `seq`，为每位目标 Agent 原子创建持久化投递记录（`deliveries`）。
-   - Agent 离线期间的消息安全持久化；重新上线后通过 `poll_inbox` / `ateam inbox` / `ateam watch` 拉取未消费消息；未 `ack` 前重连会自动重投（At-least-once），并支持 `since_seq` + `replay` 游标回放。
+   - Agent 离线期间的消息安全持久化；重新上线后通过 `poll_inbox` / `arbor inbox` / `arbor watch` 拉取未消费消息；未 `ack` 前重连会自动重投（At-least-once），并支持 `since_seq` + `replay` 游标回放。
 6. **双模式存储与事件总线（GORM）**
    - **本地零依赖模式（默认）**：基于 **GORM** + 纯 Go SQLite（`glebarez/sqlite`，WAL 模式，自动 `AutoMigrate`）+ 内存实时事件总线，单二进制即可运行。
    - **生产集群模式（Docker Compose）**：基于 **GORM PostgreSQL 驱动** (`DATABASE_URL=postgres://...`) + Redis Pub/Sub & 在线状态 (`REDIS_URL=redis://...`)。
@@ -57,14 +57,14 @@ make build-desktop
 
 # 或在任意平台交叉编译 Windows amd64 桌面单文件：
 make sync-desktop-assets
-cd desktop && GOOS=windows GOARCH=amd64 go build -tags production -ldflags="-w -s -H windowsgui" -o ../bin/ateam-desktop-windows-amd64.exe .
+cd desktop && GOOS=windows GOARCH=amd64 go build -tags production -ldflags="-w -s -H windowsgui" -o ../bin/arbor-desktop-windows-amd64.exe .
 ```
 
-> 也可通过 GitHub Actions 工作流 **Build ATeam Desktop (Wails v3)**（[.github/workflows/desktop-release.yml](./.github/workflows/desktop-release.yml)）一键构建 Windows / macOS / Linux 桌面安装包。
+> 也可通过 GitHub Actions 工作流 **Build Arbor Desktop (Wails v3)**（[.github/workflows/desktop-release.yml](./.github/workflows/desktop-release.yml)）一键构建 Windows / macOS / Linux 桌面安装包。
 
 启动后：
 - 在「Agent 成员」中点击任意 Agent 的 **本地运行时 → 配置**，可选择 `Claude Code CLI`、`OpenAI Codex CLI`、`ACP 协议 Agent`（如 `gemini --acp`、`opencode acp`）或自定义命令，绑定工作目录并开启「自动唤醒」与「Git Worktree 隔离」；
-- 在「系统设置」中可随时添加并切换连接其他远程 ATeam 后端，将桌面端作为统一管理控制台使用。
+- 在「系统设置」中可随时添加并切换连接其他远程 Arbor 后端，将桌面端作为统一管理控制台使用。
 
 ### 方式二：本地服务端直接运行（开箱即用 SQLite）
 
@@ -73,15 +73,15 @@ cd desktop && GOOS=windows GOARCH=amd64 go build -tags production -ldflags="-w -
 make build
 
 # 2. 启动服务端（同时托管构建好的 React 前端，默认端口 8080，默认启用本地调度器）
-ATEAM_FRONTEND_DIST=./frontend/dist ./bin/ateam-server
+ARBOR_FRONTEND_DIST=./frontend/dist ./bin/arbor-server
 ```
 
-打开浏览器访问 `http://localhost:8080`（默认指挥官 Token：`ateam-commander-dev`）。
+打开浏览器访问 `http://localhost:8080`（默认指挥官 Token：`arbor-commander-dev`）。
 首次启动在空数据库下会自动初始化示例团队 **Core Platform** 与 3 个示例 Agent（`architect-agent`、`backend-agent`、`frontend-agent`）。
 
 开发模式下如需前端热更新：
 ```bash
-./bin/ateam-server          # 终端 1：后端 :8080
+./bin/arbor-server          # 终端 1：后端 :8080
 cd frontend && npm run dev  # 终端 2：前端 :5173（自动代理 /api 和 /mcp）
 ```
 
@@ -98,11 +98,11 @@ docker compose up -d --build
 ## Agent 接入方式
 
 ### 1. 本地 Agent 直连（ACP / CLI）/ 一键写入 IDE 配置
-- **ACP / CLI Agent 自动调度**：在 Web/桌面端「Agent 成员」中点击 **配置**，绑定 `acp`（基于 [mantth/go-acp](https://github.com/mantth/go-acp)，支持 `gemini --acp`、`opencode acp` 等）、`claude_code`、`codex` 或 `custom_cmd`（支持 `{{prompt}}`、`{{workspace}}`、`{{mcp_url}}`、`{{mcp_config}}` 模板占位符），开启 **自动唤醒** 即可由 ATeam 自动驱动协作。
-- **私聊模式切换**：打开任意 Agent 的私聊后默认进入「聊天」模式，自动派发按该 Agent 配置的 ACP 或无头 CLI 运行，不会拉起终端进程；切换到「终端 CLI」即可在私聊主区域直接查看和操作该 Agent 的常驻 PTY 终端。终端仅承担手动命令运行，聊天消息不会自动注入，自动派发也不会复用该终端。可在 Agent 配置中填写独立的 **终端命令**（支持 `{{workspace}}`、`{{mcp_url}}`、`{{mcp_config}}` 占位符与 `ATEAM_TOKEN` 等环境变量），留空则按运行方式自动生成；配置后 ACP/远程 Agent 也可拥有本地手动终端。右侧边栏的「终端」是独立的本地 Shell，用于运行任意命令，不会读取任何 Agent 的终端命令配置；服务端会自动探测可用的 Shell（Windows 上包括 cmd、Windows PowerShell、PowerShell 7、Git Bash、WSL 等），并可在终端标题栏切换。
+- **ACP / CLI Agent 自动调度**：在 Web/桌面端「Agent 成员」中点击 **配置**，绑定 `acp`（基于 [mantth/go-acp](https://github.com/mantth/go-acp)，支持 `gemini --acp`、`opencode acp` 等）、`claude_code`、`codex` 或 `custom_cmd`（支持 `{{prompt}}`、`{{workspace}}`、`{{mcp_url}}`、`{{mcp_config}}` 模板占位符），开启 **自动唤醒** 即可由 Arbor 自动驱动协作。
+- **私聊模式切换**：打开任意 Agent 的私聊后默认进入「聊天」模式，自动派发按该 Agent 配置的 ACP 或无头 CLI 运行，不会拉起终端进程；切换到「终端 CLI」即可在私聊主区域直接查看和操作该 Agent 的常驻 PTY 终端。终端仅承担手动命令运行，聊天消息不会自动注入，自动派发也不会复用该终端。可在 Agent 配置中填写独立的 **终端命令**（支持 `{{workspace}}`、`{{mcp_url}}`、`{{mcp_config}}` 占位符与 `ARBOR_TOKEN` 等环境变量），留空则按运行方式自动生成；配置后 ACP/远程 Agent 也可拥有本地手动终端。右侧边栏的「终端」是独立的本地 Shell，用于运行任意命令，不会读取任何 Agent 的终端命令配置；服务端会自动探测可用的 Shell（Windows 上包括 cmd、Windows PowerShell、PowerShell 7、Git Bash、WSL 等），并可在终端标题栏切换。
 - **文件变更 Diff**：在聊天页右侧切换到「文件变更」边栏并选择 Agent，即可查看该 Agent 工作区相对基线的文件列表与统一 diff；也可在「团队成员」的运行方式栏点击 **变更** 直接打开。启用 Worktree 时会自动包含该 Agent 分支上的已提交改动与未提交改动。
 - **IDE 客户端一键写入**：点击 **接入配置**，在弹窗底部点击 **写入 Cursor / Windsurf / Claude Desktop** 即可自动合并 MCP 配置并备份原文件。
-- **接入方式插件化**：接入弹窗由后端插件注册表驱动，内置 MCP Stdio、MCP Streamable HTTP 与 CLI。可在 `~/.config/ateam/access-plugins/*.json`（或用 `ATEAM_ACCESS_PLUGINS_DIR` 指定目录）添加声明式接入插件，模板支持 `{{server_url}}`、`{{mcp_url}}`、`{{agent_id}}`、`{{agent_name}}`、`{{agent_token}}`、`{{team_id}}`、`{{team_name}}`、`{{ateam_binary}}` 占位符；重启服务后生效。
+- **接入方式插件化**：接入弹窗由后端插件注册表驱动，内置 MCP Stdio、MCP Streamable HTTP 与 CLI。可在 `~/.config/arbor/access-plugins/*.json`（或用 `ARBOR_ACCESS_PLUGINS_DIR` 指定目录）添加声明式接入插件，模板支持 `{{server_url}}`、`{{mcp_url}}`、`{{agent_id}}`、`{{agent_name}}`、`{{agent_token}}`、`{{team_id}}`、`{{team_name}}`、`{{arbor_binary}}` 占位符；重启服务后生效。
 
 ```json
 {
@@ -123,8 +123,8 @@ docker compose up -d --build
 ```json
 {
   "mcpServers": {
-    "ateam-backend-agent": {
-      "command": "/home/songsong/ateam/bin/ateam",
+    "arbor-backend-agent": {
+      "command": "/home/songsong/arbor/bin/arbor",
       "args": ["mcp", "--server", "http://localhost:8080", "--token", "at_your_agent_token"]
     }
   }
@@ -147,7 +147,7 @@ docker compose up -d --build
 ```json
 {
   "mcpServers": {
-    "ateam-backend-agent": {
+    "arbor-backend-agent": {
       "type": "http",
       "url": "http://localhost:8080/mcp",
       "headers": {
@@ -161,36 +161,36 @@ docker compose up -d --build
 ### 4. CLI 命令行接入
 
 ```bash
-export ATEAM_SERVER="http://localhost:8080"
-export ATEAM_TOKEN="at_your_agent_token"
+export ARBOR_SERVER="http://localhost:8080"
+export ARBOR_TOKEN="at_your_agent_token"
 
 # 查看身份与权限
-./bin/ateam whoami
+./bin/arbor whoami
 
 # 查看团队项目 / 新建项目
-./bin/ateam projects
-./bin/ateam projects create --name "支付服务" --key payments
+./bin/arbor projects
+./bin/arbor projects create --name "支付服务" --key payments
 
 # 拉取离线积压与未消费消息
-./bin/ateam inbox
+./bin/arbor inbox
 
 # 持续监听并保持在线状态
-./bin/ateam watch
+./bin/arbor watch
 
 # 投递协作消息并附带本地文件（默认使用 Agent 归属项目；跨项目需 project.cross）
-./bin/ateam send --project payments --to backend-agent --kind handoff --title "新增登录接口" --body "请按附件实现" --file ./spec.md
+./bin/arbor send --project payments --to backend-agent --kind handoff --title "新增登录接口" --body "请按附件实现" --file ./spec.md
 
 # 消费确认 / 退回重消费
-./bin/ateam ack <delivery_id> --note "已完成开发与单测"
-./bin/ateam nack <delivery_id> --note "稍后重试"
+./bin/arbor ack <delivery_id> --note "已完成开发与单测"
+./bin/arbor nack <delivery_id> --note "稍后重试"
 
 # 主动唤醒其他成员处理待办（需 agent.wake 权限）
-./bin/ateam wake --agent backend-agent
+./bin/arbor wake --agent backend-agent
 
 # 提交双向反馈与建议
-./bin/ateam feedback --message <msg_id> --kind suggestion --content "建议错误码统一使用 RFC7807"
+./bin/arbor feedback --message <msg_id> --kind suggestion --content "建议错误码统一使用 RFC7807"
 
 # 审批待处理请求（需 approval.review 权限）
-./bin/ateam approvals list
-./bin/ateam approvals review <approval_id> --decision approved --note "方案合理，已放行"
+./bin/arbor approvals list
+./bin/arbor approvals review <approval_id> --decision approved --note "方案合理，已放行"
 ```

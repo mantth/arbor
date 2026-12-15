@@ -9,8 +9,8 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
-	"github.com/songsong/ateam/backend/internal/access"
-	"github.com/songsong/ateam/backend/internal/runtime"
+	"github.com/songsong/arbor/backend/internal/access"
+	"github.com/songsong/arbor/backend/internal/runtime"
 )
 
 func (s *Server) handleListLocalRuntimes(c *gin.Context) {
@@ -204,7 +204,7 @@ func (s *Server) handleGetAgentAccess(c *gin.Context) {
 		Team:       *team,
 		ServerURL:  serverURL,
 		MCPURL:     mcpURL,
-		BinaryPath: access.AteamBinaryPath(),
+		BinaryPath: access.ArborBinaryPath(),
 		Lang:       accessLang(c),
 	})
 	if err != nil {

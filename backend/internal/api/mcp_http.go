@@ -8,8 +8,8 @@ import (
 
 	"github.com/gin-gonic/gin"
 	sdkmcp "github.com/modelcontextprotocol/go-sdk/mcp"
-	"github.com/songsong/ateam/backend/internal/domain"
-	ateammcp "github.com/songsong/ateam/backend/internal/mcp"
+	"github.com/songsong/arbor/backend/internal/domain"
+	arbormcp "github.com/songsong/arbor/backend/internal/mcp"
 )
 
 // sseStatusWriter wraps http.ResponseWriter + http.Flusher so we only mark an agent's SSE stream online
@@ -55,9 +55,9 @@ func (w *sseStatusWriter) Unwrap() http.ResponseWriter {
 
 func (s *Server) newMCPForActor(actor domain.Actor) *sdkmcp.Server {
 	if s.supervisor != nil {
-		return ateammcp.NewServerWithWaker(s.hub, actor, s.supervisor, s.mcpRouter)
+		return arbormcp.NewServerWithWaker(s.hub, actor, s.supervisor, s.mcpRouter)
 	}
-	return ateammcp.NewServer(s.hub, actor, s.mcpRouter)
+	return arbormcp.NewServer(s.hub, actor, s.mcpRouter)
 }
 
 func (s *Server) newMCPHTTPHandler() gin.HandlerFunc {

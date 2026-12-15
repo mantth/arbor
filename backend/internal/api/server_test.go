@@ -14,11 +14,11 @@ import (
 	"time"
 
 	sdkmcp "github.com/modelcontextprotocol/go-sdk/mcp"
-	"github.com/songsong/ateam/backend/internal/api"
-	"github.com/songsong/ateam/backend/internal/broker"
-	ateammcp "github.com/songsong/ateam/backend/internal/mcp"
-	"github.com/songsong/ateam/backend/internal/service"
-	"github.com/songsong/ateam/backend/internal/store"
+	"github.com/songsong/arbor/backend/internal/api"
+	"github.com/songsong/arbor/backend/internal/broker"
+	arbormcp "github.com/songsong/arbor/backend/internal/mcp"
+	"github.com/songsong/arbor/backend/internal/service"
+	"github.com/songsong/arbor/backend/internal/store"
 )
 
 func setupGinTestServer(t *testing.T) (*httptest.Server, func()) {
@@ -222,7 +222,7 @@ func TestMCPNativeSSEPushAndResourceSubscription(t *testing.T) {
 		t.Fatalf("expected capabilities.resources.subscribe == true, got %+v", initRes)
 	}
 
-	// Checklist 2: resources/list exposes ateam://inbox/pending & ateam://approvals/pending
+	// Checklist 2: resources/list exposes arbor://inbox/pending & arbor://approvals/pending
 	resList, err := recvSession.ListResources(ctx, nil)
 	if err != nil {
 		t.Fatalf("resources/list: %v", err)
@@ -231,15 +231,15 @@ func TestMCPNativeSSEPushAndResourceSubscription(t *testing.T) {
 	for _, r := range resList.Resources {
 		foundURIs[r.URI] = true
 	}
-	if !foundURIs[ateammcp.ResourceInboxPending] || !foundURIs[ateammcp.ResourceApprovalsPending] {
-		t.Fatalf("expected both ateam resources in list, got %+v", foundURIs)
+	if !foundURIs[arbormcp.ResourceInboxPending] || !foundURIs[arbormcp.ResourceApprovalsPending] {
+		t.Fatalf("expected both arbor resources in list, got %+v", foundURIs)
 	}
 
 	// Subscribe to BOTH resources over Streamable HTTP SSE!
-	if err := recvSession.Subscribe(ctx, &sdkmcp.SubscribeParams{URI: ateammcp.ResourceInboxPending}); err != nil {
+	if err := recvSession.Subscribe(ctx, &sdkmcp.SubscribeParams{URI: arbormcp.ResourceInboxPending}); err != nil {
 		t.Fatalf("subscribe inbox: %v", err)
 	}
-	if err := recvSession.Subscribe(ctx, &sdkmcp.SubscribeParams{URI: ateammcp.ResourceApprovalsPending}); err != nil {
+	if err := recvSession.Subscribe(ctx, &sdkmcp.SubscribeParams{URI: arbormcp.ResourceApprovalsPending}); err != nil {
 		t.Fatalf("subscribe approvals: %v", err)
 	}
 
@@ -261,7 +261,7 @@ func TestMCPNativeSSEPushAndResourceSubscription(t *testing.T) {
 		}
 	}
 
-	// Checklist 3 & 5: send_message to recv-agent -> SSE push ateam://inbox/pending within <1s!
+	// Checklist 3 & 5: send_message to recv-agent -> SSE push arbor://inbox/pending within <1s!
 	resp = doReq(t, http.MethodPost, ts.URL+"/api/v1/teams/"+team.ID+"/messages", senderTok, map[string]any{
 		"target_type":      "agent",
 		"target_agent_ids": []string{"recv-agent"},
@@ -274,10 +274,10 @@ func TestMCPNativeSSEPushAndResourceSubscription(t *testing.T) {
 	}
 	_ = resp.Body.Close()
 
-	waitURI(ateammcp.ResourceInboxPending)
+	waitURI(arbormcp.ResourceInboxPending)
 
 	// Checklist 4: resources/read returns matching pending inbox JSON (peek mode, count=1)
-	readInbox, err := recvSession.ReadResource(ctx, &sdkmcp.ReadResourceParams{URI: ateammcp.ResourceInboxPending})
+	readInbox, err := recvSession.ReadResource(ctx, &sdkmcp.ReadResourceParams{URI: arbormcp.ResourceInboxPending})
 	if err != nil || len(readInbox.Contents) != 1 {
 		t.Fatalf("read inbox resource failed: err=%v res=%+v", err, readInbox)
 	}
@@ -285,7 +285,7 @@ func TestMCPNativeSSEPushAndResourceSubscription(t *testing.T) {
 		t.Fatalf("expected inbox resource text to contain message title, got %s", readInbox.Contents[0].Text)
 	}
 
-	// Send message to gated-agent (require_approval) -> SSE push ateam://approvals/pending!
+	// Send message to gated-agent (require_approval) -> SSE push arbor://approvals/pending!
 	resp = doReq(t, http.MethodPost, ts.URL+"/api/v1/teams/"+team.ID+"/messages", senderTok, map[string]any{
 		"target_type":      "agent",
 		"target_agent_ids": []string{"gated-agent"},
@@ -298,9 +298,9 @@ func TestMCPNativeSSEPushAndResourceSubscription(t *testing.T) {
 	}
 	_ = resp.Body.Close()
 
-	waitURI(ateammcp.ResourceApprovalsPending)
+	waitURI(arbormcp.ResourceApprovalsPending)
 
-	readApps, err := recvSession.ReadResource(ctx, &sdkmcp.ReadResourceParams{URI: ateammcp.ResourceApprovalsPending})
+	readApps, err := recvSession.ReadResource(ctx, &sdkmcp.ReadResourceParams{URI: arbormcp.ResourceApprovalsPending})
 	if err != nil || len(readApps.Contents) != 1 || !strings.Contains(readApps.Contents[0].Text, "Needs Approval Push Test") {
 		t.Fatalf("unexpected approvals resource read: err=%v res=%+v", err, readApps)
 	}
@@ -411,7 +411,7 @@ func TestMCPStateless20260728SubscriptionsListenAndPresence(t *testing.T) {
 	defer cancelListen()
 
 	metaTriple := `"_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28","io.modelcontextprotocol/clientInfo":{"name":"stateless-client","version":"1.0.0"},"io.modelcontextprotocol/clientCapabilities":{}}`
-	listenBody := `{"jsonrpc":"2.0","id":1,"method":"subscriptions/listen","params":{` + metaTriple + `,"notifications":{"resourceSubscriptions":["ateam://inbox/pending"]}}}`
+	listenBody := `{"jsonrpc":"2.0","id":1,"method":"subscriptions/listen","params":{` + metaTriple + `,"notifications":{"resourceSubscriptions":["arbor://inbox/pending"]}}}`
 	listenReq, err := http.NewRequestWithContext(listenCtx, http.MethodPost, ts.URL+"/mcp/stateless", strings.NewReader(listenBody))
 	if err != nil {
 		t.Fatalf("build listen request: %v", err)
@@ -473,8 +473,8 @@ func TestMCPStateless20260728SubscriptionsListenAndPresence(t *testing.T) {
 
 	// 3. Expect notifications/subscriptions/acknowledged on the POST SSE stream.
 	ackData := waitEvent("notifications/subscriptions/acknowledged")
-	if !strings.Contains(ackData, ateammcp.ResourceInboxPending) {
-		t.Fatalf("expected acknowledged subscription to include %s, got %s", ateammcp.ResourceInboxPending, ackData)
+	if !strings.Contains(ackData, arbormcp.ResourceInboxPending) {
+		t.Fatalf("expected acknowledged subscription to include %s, got %s", arbormcp.ResourceInboxPending, ackData)
 	}
 
 	// 4. Verify stateless-agent is now online via subscription stream presence.
@@ -496,19 +496,19 @@ func TestMCPStateless20260728SubscriptionsListenAndPresence(t *testing.T) {
 	_ = msgResp.Body.Close()
 
 	updData := waitEvent("notifications/resources/updated")
-	if !strings.Contains(updData, ateammcp.ResourceInboxPending) {
-		t.Fatalf("expected resource updated URI %s, got %s", ateammcp.ResourceInboxPending, updData)
+	if !strings.Contains(updData, arbormcp.ResourceInboxPending) {
+		t.Fatalf("expected resource updated URI %s, got %s", arbormcp.ResourceInboxPending, updData)
 	}
 
 	// 6. Read resource statelessly (POST /mcp/stateless with NO Mcp-Session-Id).
-	readBody := `{"jsonrpc":"2.0","id":2,"method":"resources/read","params":{` + metaTriple + `,"uri":"ateam://inbox/pending"}}`
+	readBody := `{"jsonrpc":"2.0","id":2,"method":"resources/read","params":{` + metaTriple + `,"uri":"arbor://inbox/pending"}}`
 	readReq, _ := http.NewRequest(http.MethodPost, ts.URL+"/mcp/stateless", strings.NewReader(readBody))
 	readReq.Header.Set("Authorization", "Bearer "+statelessTok)
 	readReq.Header.Set("Content-Type", "application/json")
 	readReq.Header.Set("Accept", "application/json, text/event-stream")
 	readReq.Header.Set("MCP-Protocol-Version", "2026-07-28")
 	readReq.Header.Set("Mcp-Method", "resources/read")
-	readReq.Header.Set("Mcp-Name", ateammcp.ResourceInboxPending)
+	readReq.Header.Set("Mcp-Name", arbormcp.ResourceInboxPending)
 	readResp, err := http.DefaultClient.Do(readReq)
 	if err != nil {
 		t.Fatalf("stateless resources/read failed: %v", err)

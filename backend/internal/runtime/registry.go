@@ -4,7 +4,7 @@ import (
 	"context"
 	"fmt"
 
-	"github.com/songsong/ateam/backend/internal/domain"
+	"github.com/songsong/arbor/backend/internal/domain"
 )
 
 type Registry struct {

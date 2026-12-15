@@ -25,7 +25,7 @@ func reserveFreePort(t *testing.T) int {
 
 func TestMCPFixedPortLiveSwitchAndPersistence(t *testing.T) {
 	dir := t.TempDir()
-	dbPath := filepath.Join(dir, "ateam.db")
+	dbPath := filepath.Join(dir, "arbor.db")
 	token := "test-admin-token"
 
 	opts := Options{

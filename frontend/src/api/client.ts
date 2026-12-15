@@ -30,12 +30,12 @@ import type {
   WorktreeStatus,
 } from '../types';
 
-const DEFAULT_TOKEN = 'ateam-commander-dev';
+const DEFAULT_TOKEN = 'arbor-commander-dev';
 export const LOCAL_PROFILE_ID = '__local__';
 
-const PROFILES_STORAGE_KEY = 'ateam_server_profiles';
-const ACTIVE_PROFILE_STORAGE_KEY = 'ateam_active_profile_id';
-const ACTOR_NAME_STORAGE_KEY = 'ateam_actor_name';
+const PROFILES_STORAGE_KEY = 'arbor_server_profiles';
+const ACTIVE_PROFILE_STORAGE_KEY = 'arbor_active_profile_id';
+const ACTOR_NAME_STORAGE_KEY = 'arbor_actor_name';
 
 export interface ServerProfile {
   id: string;
@@ -58,7 +58,7 @@ let desktopInitPromise: Promise<DesktopConnectionInfo | null> | null = null;
 
 export function initDesktopBridge(): Promise<DesktopConnectionInfo | null> {
   if (desktopInitPromise) return desktopInitPromise;
-  desktopInitPromise = fetch('/ateam-desktop-config.json', { cache: 'no-store' })
+  desktopInitPromise = fetch('/arbor-desktop-config.json', { cache: 'no-store' })
     .then(async (res) => {
       if (!res.ok) return null;
       const contentType = res.headers.get('content-type') || '';
@@ -118,7 +118,7 @@ export function getActiveServerProfile(): ServerProfile {
     id: LOCAL_PROFILE_ID,
     name: desktopInfo?.is_desktop ? 'Local Embedded Engine' : 'Default Local Server',
     baseUrl: desktopInfo?.base_url ? desktopInfo.base_url.replace(/\/+$/, '') : '',
-    token: desktopInfo?.admin_token || localStorage.getItem('ateam_token') || DEFAULT_TOKEN,
+    token: desktopInfo?.admin_token || localStorage.getItem('arbor_token') || DEFAULT_TOKEN,
     isLocal: true,
   };
 }
@@ -142,7 +142,7 @@ export function setActorNameStorage(name: string) {
 
 export async function pickLocalDirectory(title?: string): Promise<string | null> {
   if (!desktopInfo?.is_desktop) return null;
-  const res = await fetch('/ateam-desktop/pick-directory', {
+  const res = await fetch('/arbor-desktop/pick-directory', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ title: title || 'Select Workspace Directory' }),
@@ -163,7 +163,7 @@ export function setStoredToken(token: string) {
     saveServerProfiles(list);
     return;
   }
-  localStorage.setItem('ateam_token', token);
+  localStorage.setItem('arbor_token', token);
 }
 
 export function getApiBase(): string {

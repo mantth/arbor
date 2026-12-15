@@ -12,7 +12,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/songsong/ateam/backend/internal/domain"
+	"github.com/songsong/arbor/backend/internal/domain"
 )
 
 const (
@@ -169,7 +169,7 @@ func resolveDiffWorkspace(ctx context.Context, agent domain.Agent) (diffWorkspac
 		ws.mainRoot = mainRoot
 		if _, err := os.Stat(filepath.Join(wtPath, ".git")); err != nil {
 			ws.root = wtPath
-			ws.branch = "ateam/" + safeName
+			ws.branch = "arbor/" + safeName
 			ws.worktreeExists = false
 			return ws, nil
 		}

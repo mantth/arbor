@@ -5,7 +5,7 @@ import (
 	"strings"
 
 	"github.com/mantth/go-acp/acp"
-	"github.com/songsong/ateam/backend/internal/domain"
+	"github.com/songsong/arbor/backend/internal/domain"
 )
 
 const ACPClientIDClaudeCode = "claude-code-acp"

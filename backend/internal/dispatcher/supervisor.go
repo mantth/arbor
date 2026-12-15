@@ -13,10 +13,10 @@ import (
 	"time"
 
 	"github.com/google/uuid"
-	"github.com/songsong/ateam/backend/internal/broker"
-	"github.com/songsong/ateam/backend/internal/domain"
-	"github.com/songsong/ateam/backend/internal/runtime"
-	"github.com/songsong/ateam/backend/internal/service"
+	"github.com/songsong/arbor/backend/internal/broker"
+	"github.com/songsong/arbor/backend/internal/domain"
+	"github.com/songsong/arbor/backend/internal/runtime"
+	"github.com/songsong/arbor/backend/internal/service"
 )
 
 type dispatchJob struct {
@@ -1114,7 +1114,7 @@ func (s *Supervisor) buildDirectACPPrompt(item domain.InboxItem) string {
 
 func (s *Supervisor) buildPrompt(ctx context.Context, agent *domain.Agent, agentActor domain.Actor, item domain.InboxItem) string {
 	var b strings.Builder
-	fmt.Fprintf(&b, "You are **%s** (role: %s) in an ATeam multi-agent workspace.\n", agent.Name, agent.Role)
+	fmt.Fprintf(&b, "You are **%s** (role: %s) in an Arbor multi-agent workspace.\n", agent.Name, agent.Role)
 	fmt.Fprintf(&b, "You have received a new collaboration delivery:\n\n")
 	fmt.Fprintf(&b, "- Delivery ID: `%s`\n", item.Delivery.ID)
 	fmt.Fprintf(&b, "- Message ID: `%s` (seq #%d)\n", item.Message.ID, item.Message.Seq)
@@ -1156,7 +1156,7 @@ func (s *Supervisor) buildPrompt(ctx context.Context, agent *domain.Agent, agent
 
 	b.WriteString("\n### Collaboration Instructions\n")
 	b.WriteString("1. Complete the requested work in your workspace.\n")
-	fmt.Fprintf(&b, "2. Use your ATeam MCP tools to collaborate (e.g. `send_message`, `upload_file`, `submit_feedback`) and call `ack_message` with `delivery_id: %q` once done.\n", item.Delivery.ID)
+	fmt.Fprintf(&b, "2. Use your Arbor MCP tools to collaborate (e.g. `send_message`, `upload_file`, `submit_feedback`) and call `ack_message` with `delivery_id: %q` once done.\n", item.Delivery.ID)
 	b.WriteString("3. Replies inherit the message's project automatically. To collaborate in a different project, pass its key to `send_message`; this requires the `project.cross` permission.\n")
 	b.WriteString("4. For team/group replies, use `delivery_policy: \"mentioned\"` with `mention_agent_ids` for agents who must act, `delivery_policy: \"none\"` for status updates that need no agent action, and `delivery_policy: \"all\"` only when every member must act.\n")
 	if item.Message.GroupID != "" {

@@ -64,12 +64,12 @@ func DesktopBridgeMiddleware(svc *NativeService) application.Middleware {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			switch r.URL.Path {
-			case "/ateam-desktop-config.json":
+			case "/arbor-desktop-config.json":
 				w.Header().Set("Content-Type", "application/json")
 				w.Header().Set("Cache-Control", "no-store")
 				_ = json.NewEncoder(w).Encode(svc.GetConnectionInfo())
 				return
-			case "/ateam-desktop/pick-directory":
+			case "/arbor-desktop/pick-directory":
 				if r.Method != http.MethodPost {
 					http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 					return
