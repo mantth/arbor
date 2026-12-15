@@ -32,6 +32,10 @@ type RunRequest struct {
 	SessionKey   string
 	ExtraArgs    []string
 	EnvOverrides map[string]string
+	Interactive   bool
+	ACPMode       string
+	OnPermission  ACPPermissionHandler
+	OnStateChange func(domain.ACPSessionState)
 }
 
 type LogChunk struct {

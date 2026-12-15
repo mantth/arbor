@@ -25,6 +25,12 @@ type dispatchJob struct {
 	Manual  bool
 }
 
+type pendingACPPermission struct {
+	req      domain.ACPPermissionRequest
+	respCh   chan runtime.ACPPermissionDecision
+	resolved bool
+}
+
 type Supervisor struct {
 	hub        *service.Hub
 	registry   *runtime.Registry
@@ -42,6 +48,7 @@ type Supervisor struct {
 	queues         map[string]chan dispatchJob
 	activeRuns     map[string]context.CancelFunc
 	activeRunLogs  map[string]*runLogBuffer
+	pendingPerms   map[string]*pendingACPPermission
 	wg             sync.WaitGroup
 }
 
@@ -63,6 +70,7 @@ func NewSupervisor(hub *service.Hub, registry *runtime.Registry, logsDir string,
 		queues:         make(map[string]chan dispatchJob),
 		activeRuns:     make(map[string]context.CancelFunc),
 		activeRunLogs:  make(map[string]*runLogBuffer),
+		pendingPerms:   make(map[string]*pendingACPPermission),
 	}
 }
 
@@ -595,7 +603,18 @@ func (s *Supervisor) executeItem(
 		Payload: run,
 	})
 
-	runCtx, cancel := context.WithTimeout(parentCtx, s.runTimeout)
+	interactiveACP := false
+	if channelType == domain.RunChannelDM && agent.RuntimeType == domain.RuntimeACP {
+		if mode, _ := item.Message.Metadata["interaction_mode"].(string); mode == "acp_direct" {
+			interactiveACP = true
+		}
+	}
+
+	effectiveTimeout := s.runTimeout
+	if interactiveACP && effectiveTimeout < 30*time.Minute {
+		effectiveTimeout = 30 * time.Minute
+	}
+	runCtx, cancel := context.WithTimeout(parentCtx, effectiveTimeout)
 	logBuf := newRunLogBuffer()
 	logBroadcaster := newRunLogBroadcaster(logBuf, defaultRunLogFlushInterval, func(entry domain.RunLogChunk) {
 		s.hub.Broker().Publish(domain.Event{
@@ -639,7 +658,12 @@ func (s *Supervisor) executeItem(
 	serverURL := s.ServerURL()
 	mcpURL := s.MCPServerURL()
 
-	prompt := s.buildPrompt(parentCtx, agent, agentActor, item)
+	var prompt string
+	if interactiveACP {
+		prompt = s.buildDirectACPPrompt(item)
+	} else {
+		prompt = s.buildPrompt(parentCtx, agent, agentActor, item)
+	}
 	dispatchMsg := fmt.Sprintf("Dispatching delivery %s (msg #%d: %s) via %s", item.Delivery.ID, item.Message.Seq, item.Message.Title, agent.RuntimeType)
 	if worktreeBranch != "" {
 		dispatchMsg += fmt.Sprintf(" [worktree=%s, branch=%s]", workspaceDir, worktreeBranch)
@@ -650,20 +674,55 @@ func (s *Supervisor) executeItem(
 		Timestamp: time.Now().UTC(),
 	})
 
+	var onPermission runtime.ACPPermissionHandler
+	if interactiveACP {
+		onPermission = func(permCtx context.Context, p runtime.ACPPermissionPrompt) (runtime.ACPPermissionDecision, error) {
+			return s.awaitInteractivePermission(permCtx, agent.TeamID, runID, agent.ID, runDMSessionID, p, writeLog)
+		}
+	}
+
+	desiredACPMode := ""
+	var onStateChange func(domain.ACPSessionState)
+	if agent.RuntimeType == domain.RuntimeACP && channelType == domain.RunChannelDM {
+		if dmSess != nil && strings.TrimSpace(dmSess.ACPMode) != "" {
+			desiredACPMode = strings.TrimSpace(dmSess.ACPMode)
+		} else {
+			desiredACPMode = s.preferredACPMode(context.Background(), agent.TeamID, agent.ID, runDMSessionID)
+		}
+		onStateChange = func(st domain.ACPSessionState) {
+			if st.CurrentModeID != "" {
+				s.persistACPMode(context.Background(), agent.TeamID, agent.ID, runDMSessionID, st.CurrentModeID)
+			}
+			s.hub.Broker().Publish(domain.Event{
+				Type:   "agent.acp.state",
+				TeamID: agent.TeamID,
+				Payload: map[string]any{
+					"agent_id":      agent.ID,
+					"dm_session_id": runDMSessionID,
+					"state":         st,
+				},
+			})
+		}
+	}
+
 	req := runtime.RunRequest{
-		RunID:        runID,
-		Agent:        *agent,
-		DeliveryID:   item.Delivery.ID,
-		MessageID:    item.Message.ID,
-		Prompt:       prompt,
-		WorkspaceDir: workspaceDir,
-		ServerURL:    serverURL,
-		MCPServerURL: mcpURL,
-		AgentToken:   agent.Token,
-		SessionID:    effectiveSessionID,
-		SessionKey:   sessionKey,
-		ExtraArgs:    agent.ExtraArgs,
-		EnvOverrides: agent.EnvOverrides,
+		RunID:         runID,
+		Agent:         *agent,
+		DeliveryID:    item.Delivery.ID,
+		MessageID:     item.Message.ID,
+		Prompt:        prompt,
+		WorkspaceDir:  workspaceDir,
+		ServerURL:     serverURL,
+		MCPServerURL:  mcpURL,
+		AgentToken:    agent.Token,
+		SessionID:     effectiveSessionID,
+		SessionKey:    sessionKey,
+		ExtraArgs:     agent.ExtraArgs,
+		EnvOverrides:  agent.EnvOverrides,
+		Interactive:   interactiveACP,
+		ACPMode:       desiredACPMode,
+		OnPermission:  onPermission,
+		OnStateChange: onStateChange,
 	}
 
 	onStart := func(pid int) {
@@ -718,7 +777,7 @@ func (s *Supervisor) executeItem(
 		})
 	case errors.Is(runErr, context.DeadlineExceeded):
 		run.Status = domain.RunStatusFailed
-		run.ErrorMessage = fmt.Sprintf("run timed out after %s", s.runTimeout)
+		run.ErrorMessage = fmt.Sprintf("run timed out after %s", effectiveTimeout)
 		writeLog(runtime.LogChunk{
 			Stream:    "system",
 			Text:      run.ErrorMessage,
@@ -732,6 +791,13 @@ func (s *Supervisor) executeItem(
 			Text:      "Execution error: " + runErr.Error(),
 			Timestamp: finishedAt,
 		})
+	}
+
+	// In direct interactive ACP chat mode, the user reads the live ACP event
+	// stream directly instead of waiting for MCP ack_message/send_message calls.
+	// Auto-ack the delivery so it never stalls the inbox queue.
+	if interactiveACP && item.Delivery.ID != "" {
+		_, _ = s.hub.AckDelivery(context.Background(), agentActor, agent.TeamID, item.Delivery.ID, "completed via interactive ACP chat")
 	}
 
 	logBroadcaster.Close()
@@ -749,6 +815,301 @@ func (s *Supervisor) executeItem(
 	})
 
 	return run.Status == domain.RunStatusSucceeded
+}
+
+func (s *Supervisor) awaitInteractivePermission(
+	ctx context.Context,
+	teamID, runID, agentID, dmSessionID string,
+	prompt runtime.ACPPermissionPrompt,
+	writeLog func(runtime.LogChunk),
+) (runtime.ACPPermissionDecision, error) {
+	permID := "perm_" + shortUUID()
+	now := time.Now().UTC()
+	req := domain.ACPPermissionRequest{
+		ID:          permID,
+		TeamID:      teamID,
+		RunID:       runID,
+		AgentID:     agentID,
+		DMSessionID: dmSessionID,
+		ToolCallID:  prompt.ToolCallID,
+		Title:       prompt.Title,
+		ToolKind:    prompt.ToolKind,
+		Command:     prompt.Command,
+		Locations:   prompt.Locations,
+		Diffs:       prompt.Diffs,
+		RawInput:    prompt.RawInput,
+		Options:     prompt.Options,
+		Status:      domain.ACPPermissionStatusPending,
+		CreatedAt:   now,
+	}
+
+	pending := &pendingACPPermission{
+		req:    req,
+		respCh: make(chan runtime.ACPPermissionDecision, 1),
+	}
+	s.mu.Lock()
+	s.pendingPerms[permID] = pending
+	s.mu.Unlock()
+
+	emitPermissionChunk := func(cur domain.ACPPermissionRequest) {
+		meta := map[string]any{
+			"permission_id":      cur.ID,
+			"tool_call_id":       cur.ToolCallID,
+			"title":              cur.Title,
+			"tool_kind":          cur.ToolKind,
+			"command":            cur.Command,
+			"locations":          cur.Locations,
+			"diffs":              cur.Diffs,
+			"raw_input":          cur.RawInput,
+			"options":            cur.Options,
+			"status":             cur.Status,
+			"outcome":            cur.Outcome,
+			"selected_option_id": cur.SelectedOptionID,
+			"selected_label":     cur.SelectedLabel,
+		}
+		writeLog(runtime.LogChunk{
+			Stream:    "stdout",
+			Kind:      domain.RunLogKindPermission,
+			Text:      cur.Title,
+			Meta:      meta,
+			Timestamp: time.Now().UTC(),
+		})
+	}
+
+	emitPermissionChunk(req)
+	s.hub.Broker().Publish(domain.Event{
+		Type:    "agent.permission.requested",
+		TeamID:  teamID,
+		Payload: req,
+	})
+
+	defer func() {
+		s.mu.Lock()
+		delete(s.pendingPerms, permID)
+		s.mu.Unlock()
+	}()
+
+	select {
+	case decision := <-pending.respCh:
+		s.mu.RLock()
+		resolvedReq := pending.req
+		s.mu.RUnlock()
+		emitPermissionChunk(resolvedReq)
+		s.hub.Broker().Publish(domain.Event{
+			Type:    "agent.permission.resolved",
+			TeamID:  teamID,
+			Payload: resolvedReq,
+		})
+		return decision, nil
+	case <-ctx.Done():
+		s.mu.Lock()
+		pending.resolved = true
+		pending.req.Status = domain.ACPPermissionStatusCanceled
+		pending.req.Outcome = "cancelled"
+		canceledReq := pending.req
+		s.mu.Unlock()
+		emitPermissionChunk(canceledReq)
+		s.hub.Broker().Publish(domain.Event{
+			Type:    "agent.permission.resolved",
+			TeamID:  teamID,
+			Payload: canceledReq,
+		})
+		return runtime.ACPPermissionDecision{Outcome: "cancelled"}, ctx.Err()
+	}
+}
+
+func (s *Supervisor) ListPendingPermissions(teamID, agentID, dmSessionID, runID string) []domain.ACPPermissionRequest {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	out := make([]domain.ACPPermissionRequest, 0, len(s.pendingPerms))
+	for _, p := range s.pendingPerms {
+		if p.resolved || p.req.TeamID != teamID {
+			continue
+		}
+		if agentID != "" && p.req.AgentID != agentID {
+			continue
+		}
+		if dmSessionID != "" && p.req.DMSessionID != dmSessionID {
+			continue
+		}
+		if runID != "" && p.req.RunID != runID {
+			continue
+		}
+		out = append(out, p.req)
+	}
+	return out
+}
+
+func (s *Supervisor) RespondPermission(teamID, permissionID, outcome, optionID string) (*domain.ACPPermissionRequest, error) {
+	outcome = strings.TrimSpace(outcome)
+	optionID = strings.TrimSpace(optionID)
+	if outcome == "" {
+		if optionID != "" {
+			outcome = "selected"
+		} else {
+			outcome = "cancelled"
+		}
+	}
+	if outcome != "selected" && outcome != "cancelled" {
+		return nil, fmt.Errorf("%w: outcome must be selected or cancelled", service.ErrBadRequest)
+	}
+
+	s.mu.Lock()
+	pending, ok := s.pendingPerms[permissionID]
+	if !ok || pending.req.TeamID != teamID {
+		s.mu.Unlock()
+		return nil, fmt.Errorf("%w: pending permission %q not found", service.ErrNotFound, permissionID)
+	}
+	if pending.resolved {
+		reqCopy := pending.req
+		s.mu.Unlock()
+		return &reqCopy, nil
+	}
+
+	selectedLabel := ""
+	if outcome == "selected" {
+		if optionID == "" {
+			s.mu.Unlock()
+			return nil, fmt.Errorf("%w: option_id is required when outcome=selected", service.ErrBadRequest)
+		}
+		found := false
+		for _, opt := range pending.req.Options {
+			if opt.OptionID == optionID {
+				found = true
+				selectedLabel = opt.Name
+				break
+			}
+		}
+		if !found && len(pending.req.Options) > 0 {
+			s.mu.Unlock()
+			return nil, fmt.Errorf("%w: unknown option_id %q", service.ErrBadRequest, optionID)
+		}
+	}
+
+	pending.resolved = true
+	if outcome == "selected" {
+		pending.req.Status = domain.ACPPermissionStatusResolved
+	} else {
+		pending.req.Status = domain.ACPPermissionStatusCanceled
+	}
+	pending.req.Outcome = outcome
+	pending.req.SelectedOptionID = optionID
+	pending.req.SelectedLabel = selectedLabel
+	reqCopy := pending.req
+	s.mu.Unlock()
+
+	select {
+	case pending.respCh <- runtime.ACPPermissionDecision{Outcome: outcome, OptionID: optionID}:
+	default:
+	}
+	return &reqCopy, nil
+}
+
+func (s *Supervisor) acpModeSettingKey(teamID, agentID string) string {
+	return "acp_mode:" + strings.TrimSpace(teamID) + ":" + strings.TrimSpace(agentID)
+}
+
+func (s *Supervisor) preferredACPMode(ctx context.Context, teamID, agentID, dmSessionID string) string {
+	if dmSessionID = strings.TrimSpace(dmSessionID); dmSessionID != "" {
+		if sess, err := s.hub.Store().GetDMSession(ctx, teamID, dmSessionID); err == nil && sess != nil {
+			if m := strings.TrimSpace(sess.ACPMode); m != "" {
+				return m
+			}
+		}
+	}
+	if val, err := s.hub.Store().GetSetting(ctx, s.acpModeSettingKey(teamID, agentID)); err == nil {
+		return strings.TrimSpace(val)
+	}
+	return ""
+}
+
+func (s *Supervisor) persistACPMode(ctx context.Context, teamID, agentID, dmSessionID, modeID string) {
+	modeID = strings.TrimSpace(modeID)
+	if dmSessionID = strings.TrimSpace(dmSessionID); dmSessionID != "" {
+		_ = s.hub.Store().UpdateDMSessionACPMode(ctx, teamID, dmSessionID, modeID)
+		return
+	}
+	_ = s.hub.Store().SetSetting(ctx, s.acpModeSettingKey(teamID, agentID), modeID)
+}
+
+func (s *Supervisor) GetACPSessionState(ctx context.Context, actor domain.Actor, teamID, agentID, dmSessionID string) (domain.ACPSessionState, error) {
+	if err := s.hub.AssertTeamAccess(actor, teamID); err != nil {
+		return domain.ACPSessionState{}, err
+	}
+	agent, err := s.hub.Store().GetAgent(ctx, teamID, agentID)
+	if err != nil {
+		return domain.ACPSessionState{}, err
+	}
+	sessionKey := ""
+	if strings.TrimSpace(dmSessionID) != "" {
+		sessionKey = "dm:" + strings.TrimSpace(dmSessionID)
+	}
+	preferred := s.preferredACPMode(ctx, teamID, agentID, dmSessionID)
+	if adapter, err := s.registry.Get(domain.RuntimeACP); err == nil {
+		if acpAdapter, ok := adapter.(*runtime.ACPAdapter); ok {
+			return acpAdapter.GetSessionState(*agent, sessionKey, preferred), nil
+		}
+	}
+	return runtime.DefaultACPSessionState(*agent, preferred), nil
+}
+
+func (s *Supervisor) SetACPSessionMode(ctx context.Context, actor domain.Actor, teamID, agentID, dmSessionID, modeID string) (domain.ACPSessionState, error) {
+	if err := s.hub.AssertTeamAccess(actor, teamID); err != nil {
+		return domain.ACPSessionState{}, err
+	}
+	if !actor.IsHuman() {
+		return domain.ACPSessionState{}, fmt.Errorf("%w: only human commander can change ACP mode", service.ErrForbidden)
+	}
+	modeID = strings.TrimSpace(modeID)
+	if modeID == "" {
+		return domain.ACPSessionState{}, fmt.Errorf("%w: mode_id is required", service.ErrBadRequest)
+	}
+	agent, err := s.hub.Store().GetAgent(ctx, teamID, agentID)
+	if err != nil {
+		return domain.ACPSessionState{}, err
+	}
+	sessionKey := ""
+	if strings.TrimSpace(dmSessionID) != "" {
+		sessionKey = "dm:" + strings.TrimSpace(dmSessionID)
+	}
+	adapter, err := s.registry.Get(domain.RuntimeACP)
+	if err != nil {
+		return domain.ACPSessionState{}, fmt.Errorf("%w: ACP runtime is not available", service.ErrBadRequest)
+	}
+	acpAdapter, ok := adapter.(*runtime.ACPAdapter)
+	if !ok {
+		return domain.ACPSessionState{}, fmt.Errorf("%w: ACP runtime adapter mismatch", service.ErrBadRequest)
+	}
+	_, state, err := acpAdapter.SetSessionMode(ctx, *agent, sessionKey, modeID)
+	if err != nil {
+		return domain.ACPSessionState{}, fmt.Errorf("%w: %v", service.ErrBadRequest, err)
+	}
+	s.persistACPMode(ctx, teamID, agentID, dmSessionID, modeID)
+	s.hub.Broker().Publish(domain.Event{
+		Type:   "agent.acp.state",
+		TeamID: teamID,
+		Payload: map[string]any{
+			"agent_id":      agent.ID,
+			"dm_session_id": strings.TrimSpace(dmSessionID),
+			"state":         state,
+		},
+	})
+	return state, nil
+}
+
+func (s *Supervisor) buildDirectACPPrompt(item domain.InboxItem) string {
+	var b strings.Builder
+	if strings.TrimSpace(item.Message.Title) != "" {
+		fmt.Fprintf(&b, "%s\n\n", strings.TrimSpace(item.Message.Title))
+	}
+	b.WriteString(strings.TrimSpace(item.Message.Body))
+	if len(item.Message.Files) > 0 {
+		b.WriteString("\n\nAttached files:\n")
+		for _, f := range item.Message.Files {
+			fmt.Fprintf(&b, "- %s (id: `%s`, %d bytes)\n", f.Name, f.ID, f.SizeBytes)
+		}
+	}
+	return b.String()
 }
 
 func (s *Supervisor) buildPrompt(ctx context.Context, agent *domain.Agent, agentActor domain.Actor, item domain.InboxItem) string {

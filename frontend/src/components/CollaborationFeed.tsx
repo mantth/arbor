@@ -38,11 +38,14 @@ import {
   UserRound,
   FolderOpen,
   GitBranch,
+  Sparkles,
 } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
 import { api } from '../api/client';
 import {
   ROLE_PRESETS,
+  type ACPPermissionRequest,
+  type ACPSessionState,
   type Agent,
   type AgentRun,
   type ArtifactFile,
@@ -65,6 +68,7 @@ import { EntityAvatar } from './EntityAvatar';
 import { RoleIcon } from './RoleIcon';
 import { RunLogTimeline } from './RunLogTimeline';
 import { TerminalPanel, isTerminalAgent } from './TerminalPanel';
+import { ACPChatPanel, isACPChatAgent } from './ACPChatPanel';
 import { PopupSelect } from './PopupSelect';
 
 interface Props {
@@ -75,6 +79,8 @@ interface Props {
   files: ArtifactFile[];
   runs?: AgentRun[];
   liveLogs?: Record<string, RunLogChunk[]>;
+  acpPermissions?: ACPPermissionRequest[];
+  liveAcpStates?: Record<string, ACPSessionState>;
   dmAgent?: Agent | null;
   dmSession?: DMSession | null;
   dmSessionLabel?: string;
@@ -387,6 +393,8 @@ export function CollaborationFeed({
   files,
   runs = [],
   liveLogs = {},
+  acpPermissions = [],
+  liveAcpStates = {},
   dmAgent = null,
   dmSession = null,
   dmSessionLabel = '',
@@ -448,12 +456,51 @@ export function CollaborationFeed({
 
   const isDm = Boolean(dmAgent);
   const isGroup = Boolean(group);
-  const [dmMode, setDmMode] = useState<'chat' | 'terminal'>('chat');
+  const [dmMode, setDmMode] = useState<'chat' | 'acp' | 'terminal'>('chat');
+  const [acpState, setAcpState] = useState<ACPSessionState | null>(null);
+  const [acpStateRefreshSeq, setAcpStateRefreshSeq] = useState(0);
+
+  useEffect(() => {
+    if (!isDm || !dmAgent || dmAgent.runtime_type !== 'acp') {
+      setAcpState(null);
+      return;
+    }
+    let canceled = false;
+    api
+      .getAgentACPState(team.id, dmAgent.id, dmSession?.id)
+      .then((state) => {
+        if (!canceled) setAcpState(state);
+      })
+      .catch(() => {
+        if (!canceled) setAcpState(null);
+      });
+    return () => {
+      canceled = true;
+    };
+  }, [
+    isDm,
+    team.id,
+    dmAgent?.id,
+    dmAgent?.runtime_type,
+    dmAgent?.binary_path,
+    dmSession?.id,
+    runs.length,
+    acpStateRefreshSeq,
+  ]);
+
+  const liveAcpState = dmAgent
+    ? liveAcpStates[`${dmAgent.id}:${dmSession?.id || ''}`] ||
+      liveAcpStates[`${dmAgent.id}:`] ||
+      null
+    : null;
+  const effectiveAcpState = liveAcpState || acpState;
+
+  const dmAcpChatAvailable = Boolean(isDm && dmAgent && isACPChatAgent(dmAgent, effectiveAcpState));
   const dmTerminalAvailable = Boolean(isDm && dmAgent && isTerminalAgent(dmAgent));
+  const acpChatMode = isDm && dmMode === 'acp' && dmAcpChatAvailable;
   const terminalMode = isDm && dmMode === 'terminal' && dmTerminalAvailable;
 
-  // Private chats always open in chat mode. Chat dispatches use the agent's
-  // configured runtime (ACP or headless CLI); the terminal is a manual tool.
+  // Private chats default to chat mode when switching agents.
   useEffect(() => {
     setDmMode('chat');
   }, [dmAgent?.id]);
@@ -461,8 +508,10 @@ export function CollaborationFeed({
   useEffect(() => {
     if (!dmTerminalAvailable && dmMode === 'terminal') {
       setDmMode('chat');
+    } else if (!dmAcpChatAvailable && dmMode === 'acp') {
+      setDmMode('chat');
     }
-  }, [dmTerminalAvailable, dmMode]);
+  }, [dmTerminalAvailable, dmAcpChatAvailable, dmMode]);
 
   const channelKey = group
     ? `${team.id}:group:${group.id}:${groupSession?.id || 'default'}`
@@ -1503,31 +1552,53 @@ export function CollaborationFeed({
                 <button
                   type="button"
                   onClick={() => {
-                    if (dmMode === 'chat' && !dmTerminalAvailable) return;
-                    setDmMode(dmMode === 'chat' ? 'terminal' : 'chat');
+                    const availableModes: Array<'chat' | 'acp' | 'terminal'> = ['chat'];
+                    if (dmAcpChatAvailable) availableModes.push('acp');
+                    if (dmTerminalAvailable) availableModes.push('terminal');
+                    if (availableModes.length <= 1) return;
+                    const idx = availableModes.indexOf(dmMode);
+                    setDmMode(availableModes[(idx + 1) % availableModes.length]);
                   }}
-                  disabled={dmMode === 'chat' && !dmTerminalAvailable}
+                  disabled={!dmAcpChatAvailable && !dmTerminalAvailable}
                   title={
-                    dmTerminalAvailable
-                      ? dmMode === 'chat'
+                    dmMode === 'acp'
+                      ? isZh
+                        ? 'ACP 交互模式'
+                        : 'ACP Chat'
+                      : dmMode === 'terminal'
                         ? t('dmModeTerminal')
                         : t('dmModeChat')
-                      : t('dmModeTerminalUnavailable')
                   }
                   className="inline-flex shrink-0 items-center gap-1 rounded-md bg-slate-100 px-1.5 py-1 text-[10px] font-medium text-slate-600 transition hover:bg-slate-200 disabled:opacity-50 sm:hidden dark:bg-slate-800 dark:text-slate-300"
                 >
                   {dmMode === 'terminal' ? (
                     <SquareTerminal className="h-3 w-3" />
+                  ) : dmMode === 'acp' ? (
+                    <Sparkles className="h-3 w-3 text-indigo-500" />
                   ) : (
                     <MessageSquare className="h-3 w-3" />
                   )}
-                  {dmMode === 'terminal' ? t('dmModeTerminal') : t('dmModeChat')}
+                  {dmMode === 'terminal'
+                    ? t('dmModeTerminal')
+                    : dmMode === 'acp'
+                      ? isZh
+                        ? 'ACP 交互'
+                        : 'ACP Chat'
+                      : t('dmModeChat')}
                 </button>
                 <div className="hidden sm:block">
                   <PopupSelect
                     value={dmMode}
                     options={[
                       { value: 'chat', label: t('dmModeChat') },
+                      ...(dmAcpChatAvailable
+                        ? [
+                            {
+                              value: 'acp',
+                              label: isZh ? 'ACP 交互' : 'ACP Chat',
+                            },
+                          ]
+                        : []),
                       {
                         value: 'terminal',
                         label: `${t('dmModeTerminal')}${
@@ -1536,10 +1607,12 @@ export function CollaborationFeed({
                         disabled: !dmTerminalAvailable,
                       },
                     ]}
-                    onChange={(next) => setDmMode(next as 'chat' | 'terminal')}
+                    onChange={(next) => setDmMode(next as 'chat' | 'acp' | 'terminal')}
                     ariaLabel={isZh ? '私聊模式' : 'Private chat mode'}
                     title={
-                      !dmTerminalAvailable ? t('dmModeTerminalUnavailable') : t('dmModeChat')
+                      !dmTerminalAvailable && !dmAcpChatAvailable
+                        ? t('dmModeTerminalUnavailable')
+                        : t('dmModeChat')
                     }
                     className="rounded-md border border-transparent bg-slate-100 px-1.5 py-0.5 text-[10px] font-medium text-slate-600 hover:bg-slate-200 dark:border-transparent dark:bg-slate-800 dark:text-slate-300 dark:hover:bg-slate-700"
                   />
@@ -1613,57 +1686,61 @@ export function CollaborationFeed({
 
         {/* Compact Search & Filter */}
         {!terminalMode && (
-        <div className="flex w-full items-center gap-1.5 lg:w-auto">
-          <div className="relative min-w-0 flex-1 lg:flex-none">
-            <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
-            <input
-              type="text"
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder={
-                group
-                  ? isZh
-                    ? '搜索群消息...'
-                    : 'Search this group...'
-                  : dmAgent
-                    ? isZh
-                      ? '搜索私聊...'
-                      : 'Search this chat...'
-                    : isZh
-                      ? '搜索消息...'
-                      : 'Search chat...'
-              }
-              className="h-7 w-full rounded-lg border border-transparent bg-white pl-7 pr-7 text-xs text-slate-700 outline-none focus:border-transparent lg:h-8 lg:w-48 dark:border-transparent dark:bg-slate-800 dark:text-slate-200"
-            />
-            {searchQuery && (
-              <button
-                type="button"
-                onClick={() => setSearchQuery('')}
-                className="absolute right-2 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600"
-              >
-                <X className="h-3.5 w-3.5" />
-              </button>
-            )}
-          </div>
-          <IconSelect
-            size="md"
-            variant="surface"
-            placement="down"
-            align="right"
-            value={searchKind}
-            onChange={setSearchKind}
-            label={isZh ? '消息类型筛选' : 'Filter by kind'}
-            icon={ListFilter}
-            active={searchKind !== 'all'}
-            options={[
-              { value: 'all', label: isZh ? '全部类型' : 'All kinds' },
-              { value: 'task', label: t('kind_task') },
-              { value: 'handoff', label: t('kind_handoff') },
-              { value: 'doc_sync', label: t('kind_doc_sync') },
-              { value: 'question', label: t('kind_question') },
-              { value: 'update', label: t('kind_update') },
-            ]}
-          />
+        <div className="flex w-full items-center justify-end gap-1.5 lg:w-auto">
+          {!acpChatMode && (
+            <>
+              <div className="relative min-w-0 flex-1 lg:flex-none">
+                <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
+                <input
+                  type="text"
+                  value={searchQuery}
+                  onChange={(e) => setSearchQuery(e.target.value)}
+                  placeholder={
+                    group
+                      ? isZh
+                        ? '搜索群消息...'
+                        : 'Search this group...'
+                      : dmAgent
+                        ? isZh
+                          ? '搜索私聊...'
+                          : 'Search this chat...'
+                        : isZh
+                          ? '搜索消息...'
+                          : 'Search chat...'
+                  }
+                  className="h-7 w-full rounded-lg border border-transparent bg-white pl-7 pr-7 text-xs text-slate-700 outline-none focus:border-transparent lg:h-8 lg:w-48 dark:border-transparent dark:bg-slate-800 dark:text-slate-200"
+                />
+                {searchQuery && (
+                  <button
+                    type="button"
+                    onClick={() => setSearchQuery('')}
+                    className="absolute right-2 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600"
+                  >
+                    <X className="h-3.5 w-3.5" />
+                  </button>
+                )}
+              </div>
+              <IconSelect
+                size="md"
+                variant="surface"
+                placement="down"
+                align="right"
+                value={searchKind}
+                onChange={setSearchKind}
+                label={isZh ? '消息类型筛选' : 'Filter by kind'}
+                icon={ListFilter}
+                active={searchKind !== 'all'}
+                options={[
+                  { value: 'all', label: isZh ? '全部类型' : 'All kinds' },
+                  { value: 'task', label: t('kind_task') },
+                  { value: 'handoff', label: t('kind_handoff') },
+                  { value: 'doc_sync', label: t('kind_doc_sync') },
+                  { value: 'question', label: t('kind_question') },
+                  { value: 'update', label: t('kind_update') },
+                ]}
+              />
+            </>
+          )}
           <button
             type="button"
             onClick={openChatSettings}
@@ -1688,6 +1765,20 @@ export function CollaborationFeed({
             hideAgentSelector
           />
         </div>
+      ) : acpChatMode && dmAgent ? (
+        <ACPChatPanel
+          team={team}
+          agent={dmAgent}
+          dmSession={dmSession}
+          messages={messages}
+          runs={runs}
+          liveLogs={liveLogs}
+          pendingPermissions={acpPermissions}
+          acpState={effectiveAcpState}
+          onAcpStateChange={(next) => setAcpState(next)}
+          onRefreshAcpState={() => setAcpStateRefreshSeq((n) => n + 1)}
+          onRefresh={onRefresh}
+        />
       ) : (
         <>
       {/* Scrollable Chatroom Message Stream */}

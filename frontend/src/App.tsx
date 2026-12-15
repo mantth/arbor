@@ -44,7 +44,7 @@ import {
   initDesktopBridge,
   setStoredToken,
 } from './api/client';
-import type { Agent, AgentRun, Approval, ArtifactFile, ChatGroup, DMSession, GroupSession, HealthInfo, Message, Project, RunLogChunk, Team, TeamRole } from './types';
+import type { ACPPermissionRequest, ACPSessionState, Agent, AgentRun, Approval, ArtifactFile, ChatGroup, DMSession, GroupSession, HealthInfo, Message, Project, RunLogChunk, Team, TeamRole } from './types';
 import { usePreferences } from './contexts/AppPreferencesContext';
 import { useConfirm } from './contexts/ConfirmContext';
 import { CollaborationFeed } from './components/CollaborationFeed';
@@ -203,6 +203,8 @@ export default function App() {
   const [runsHasMore, setRunsHasMore] = useState(false);
   const [loadingMoreRuns, setLoadingMoreRuns] = useState(false);
   const [liveLogs, setLiveLogs] = useState<Record<string, RunLogChunk[]>>({});
+  const [acpPermissions, setAcpPermissions] = useState<ACPPermissionRequest[]>([]);
+  const [liveAcpStates, setLiveAcpStates] = useState<Record<string, ACPSessionState>>({});
   const [health, setHealth] = useState<HealthInfo | null>(null);
 
   const [wsConnected, setWsConnected] = useState(false);
@@ -753,7 +755,7 @@ export default function App() {
     if (!teamId) return;
     setLoading(true);
     try {
-      const [ag, rl, groups, gss, dms, ps, ap, fl, rn] = await Promise.all([
+      const [ag, rl, groups, gss, dms, ps, ap, fl, rn, perms] = await Promise.all([
         api.listAgents(teamId),
         api.listRoles(teamId).catch(() => []),
         api.listChatGroups(teamId).catch(() => []),
@@ -763,6 +765,7 @@ export default function App() {
         api.listApprovals(teamId, 'all'),
         api.listFiles(teamId),
         api.listAgentRuns(teamId, { limit: RUN_PAGE_SIZE }).catch(() => []),
+        api.listACPPermissions(teamId).catch(() => []),
       ]);
       setAgents(ag);
       setRoles(rl);
@@ -783,6 +786,7 @@ export default function App() {
       setApprovals(ap);
       setFiles(fl);
       setRuns(rn);
+      setAcpPermissions(perms);
       setRunsHasMore(rn.length >= RUN_PAGE_SIZE);
       setError('');
     } catch (err) {
@@ -960,6 +964,35 @@ export default function App() {
               const next = list.length >= 2000 ? [...list.slice(-1999), chunk] : [...list, chunk];
               return { ...prev, [chunk.run_id]: next };
             });
+          }
+          return;
+        }
+        if (ev.type === 'agent.permission.requested' && ev.payload) {
+          const perm = ev.payload as ACPPermissionRequest;
+          if (perm.id) {
+            setAcpPermissions((prev) => {
+              const filtered = prev.filter((p) => p.id !== perm.id);
+              return [...filtered, perm];
+            });
+          }
+          return;
+        }
+        if (ev.type === 'agent.permission.resolved' && ev.payload) {
+          const perm = ev.payload as ACPPermissionRequest;
+          if (perm.id) {
+            setAcpPermissions((prev) => prev.filter((p) => p.id !== perm.id));
+          }
+          return;
+        }
+        if (ev.type === 'agent.acp.state' && ev.payload) {
+          const data = ev.payload as {
+            agent_id?: string;
+            dm_session_id?: string;
+            state?: ACPSessionState;
+          };
+          if (data.agent_id && data.state) {
+            const key = `${data.agent_id}:${data.dm_session_id || ''}`;
+            setLiveAcpStates((prev) => ({ ...prev, [key]: data.state! }));
           }
           return;
         }
@@ -2656,6 +2689,8 @@ export default function App() {
                         files={files}
                         runs={runs}
                         liveLogs={liveLogs}
+                        acpPermissions={acpPermissions}
+                        liveAcpStates={liveAcpStates}
                         dmAgent={dmAgent}
                         dmSession={activeDmSession}
                         dmSessionLabel={activeDmSessionLabel}
