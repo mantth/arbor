@@ -279,6 +279,7 @@ type DMSession struct {
 	Title            string    `json:"title"`
 	WorkingDir       string    `json:"working_dir,omitempty"`
 	WorktreeEnabled  *bool     `json:"worktree_enabled,omitempty"`
+	ACPMode          string    `json:"acp_mode,omitempty"`
 	RuntimeSessionID string    `json:"runtime_session_id,omitempty"`
 	CreatedAt        time.Time `json:"created_at"`
 	UpdatedAt        time.Time `json:"updated_at"`
@@ -348,12 +349,13 @@ type DetectedRuntime struct {
 }
 
 const (
-	RunLogKindMessage = "message"
-	RunLogKindThought = "thought"
-	RunLogKindTool    = "tool"
-	RunLogKindPlan    = "plan"
-	RunLogKindSystem  = "system"
-	RunLogKindStderr  = "stderr"
+	RunLogKindMessage    = "message"
+	RunLogKindThought    = "thought"
+	RunLogKindTool       = "tool"
+	RunLogKindPlan       = "plan"
+	RunLogKindPermission = "permission"
+	RunLogKindSystem     = "system"
+	RunLogKindStderr     = "stderr"
 )
 
 // NormalizeRunLogKind fills in a display kind when an adapter only provided a
@@ -382,6 +384,79 @@ type RunLogChunk struct {
 	Text      string         `json:"text"`
 	Meta      map[string]any `json:"meta,omitempty"`
 	Timestamp time.Time      `json:"timestamp"`
+}
+
+type ACPClientProfileInfo struct {
+	ID                      string `json:"id"`
+	Label                   string `json:"label"`
+	SupportsInteractiveChat bool   `json:"supports_interactive_chat"`
+	SupportsPermissions     bool   `json:"supports_permissions"`
+	SupportsDiff            bool   `json:"supports_diff"`
+	SupportsModes           bool   `json:"supports_modes"`
+}
+
+type ACPLocation struct {
+	Path string `json:"path"`
+	Line *int   `json:"line,omitempty"`
+}
+
+type ACPDiffBlock struct {
+	Path    string `json:"path"`
+	OldText string `json:"old_text,omitempty"`
+	NewText string `json:"new_text"`
+	IsNew   bool   `json:"is_new,omitempty"`
+}
+
+type ACPPermissionOption struct {
+	OptionID string `json:"option_id"`
+	Name     string `json:"name"`
+	Kind     string `json:"kind"` // allow_once | allow_always | reject_once | reject_always
+}
+
+const (
+	ACPPermissionStatusPending  = "pending"
+	ACPPermissionStatusResolved = "resolved"
+	ACPPermissionStatusCanceled = "canceled"
+)
+
+type ACPPermissionRequest struct {
+	ID               string                `json:"id"`
+	TeamID           string                `json:"team_id"`
+	RunID            string                `json:"run_id"`
+	AgentID          string                `json:"agent_id"`
+	DMSessionID      string                `json:"dm_session_id,omitempty"`
+	ToolCallID       string                `json:"tool_call_id,omitempty"`
+	Title            string                `json:"title"`
+	ToolKind         string                `json:"tool_kind,omitempty"`
+	Command          string                `json:"command,omitempty"`
+	Locations        []ACPLocation         `json:"locations,omitempty"`
+	Diffs            []ACPDiffBlock        `json:"diffs,omitempty"`
+	RawInput         any                   `json:"raw_input,omitempty"`
+	Options          []ACPPermissionOption `json:"options"`
+	Status           string                `json:"status"`
+	Outcome          string                `json:"outcome,omitempty"`
+	SelectedOptionID string                `json:"selected_option_id,omitempty"`
+	SelectedLabel    string                `json:"selected_label,omitempty"`
+	CreatedAt        time.Time             `json:"created_at"`
+}
+
+type ACPSessionMode struct {
+	ID          string `json:"id"`
+	Name        string `json:"name"`
+	Description string `json:"description,omitempty"`
+}
+
+type ACPAvailableCommand struct {
+	Name        string `json:"name"`
+	Description string `json:"description,omitempty"`
+	Hint        string `json:"hint,omitempty"`
+}
+
+type ACPSessionState struct {
+	Profile           ACPClientProfileInfo  `json:"profile"`
+	CurrentModeID     string                `json:"current_mode_id,omitempty"`
+	AvailableModes    []ACPSessionMode      `json:"available_modes,omitempty"`
+	AvailableCommands []ACPAvailableCommand `json:"available_commands,omitempty"`
 }
 
 type IDEClientInfo struct {

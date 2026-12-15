@@ -8,7 +8,7 @@ require (
 	github.com/glebarez/sqlite v1.11.0
 	github.com/google/uuid v1.6.0
 	github.com/gorilla/websocket v1.5.3
-	github.com/mantth/go-acp v0.1.2
+	github.com/mantth/go-acp v0.1.3
 	github.com/modelcontextprotocol/go-sdk v1.9.0
 	github.com/redis/go-redis/v9 v9.7.3
 	gorm.io/driver/postgres v1.5.11

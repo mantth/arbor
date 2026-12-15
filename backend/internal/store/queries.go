@@ -1804,6 +1804,7 @@ func (s *Store) CreateDMSession(ctx context.Context, sess *domain.DMSession) err
 		Title:            sess.Title,
 		WorkingDir:       sess.WorkingDir,
 		WorktreeEnabled:  sess.WorktreeEnabled,
+		ACPMode:          sess.ACPMode,
 		RuntimeSessionID: sess.RuntimeSessionID,
 		CreatedAt:        sess.CreatedAt.UTC(),
 		UpdatedAt:        sess.UpdatedAt.UTC(),
@@ -1883,6 +1884,15 @@ func (s *Store) UpdateDMSession(ctx context.Context, teamID, sessionID string, t
 		return nil, ErrNotFound
 	}
 	return s.GetDMSession(ctx, teamID, sessionID)
+}
+
+func (s *Store) UpdateDMSessionACPMode(ctx context.Context, teamID, sessionID, acpMode string) error {
+	return s.db.WithContext(ctx).Model(&DMSessionModel{}).
+		Where("team_id = ? AND id = ?", teamID, sessionID).
+		Updates(map[string]any{
+			"acp_mode":   strings.TrimSpace(acpMode),
+			"updated_at": time.Now().UTC(),
+		}).Error
 }
 
 func (s *Store) UpdateDMSessionRuntimeSessionID(ctx context.Context, teamID, sessionID, runtimeSessionID string) error {

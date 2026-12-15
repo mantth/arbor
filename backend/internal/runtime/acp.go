@@ -26,11 +26,21 @@ type acpPooledSession struct {
 	sessionID    string
 	supportsHTTP bool
 	mcpCount     int
+	profile      ACPClientProfile
 
 	// Active turn sink (swapped atomically under sinkMu for each Run)
-	sinkMu      sync.Mutex
-	onLog       func(LogChunk)
-	finalOutput *strings.Builder
+	sinkMu        sync.Mutex
+	onLog         func(LogChunk)
+	finalOutput   *strings.Builder
+	onPermission  ACPPermissionHandler
+	onStateChange func(domain.ACPSessionState)
+	turnCtx       context.Context
+
+	// Session state reported by the ACP agent (modes, slash commands)
+	stateMu           sync.RWMutex
+	currentModeID     string
+	availableModes    []domain.ACPSessionMode
+	availableCommands []domain.ACPAvailableCommand
 
 	// Serializes turns on this persistent ACP process
 	turnMu   sync.Mutex
@@ -49,18 +59,120 @@ func (s *acpPooledSession) isAlive() bool {
 	}
 }
 
-func (s *acpPooledSession) setSink(onLog func(LogChunk), out *strings.Builder) {
+func (s *acpPooledSession) setSink(
+	ctx context.Context,
+	onLog func(LogChunk),
+	out *strings.Builder,
+	onPermission ACPPermissionHandler,
+	onStateChange func(domain.ACPSessionState),
+) {
 	s.sinkMu.Lock()
+	s.turnCtx = ctx
 	s.onLog = onLog
 	s.finalOutput = out
+	s.onPermission = onPermission
+	s.onStateChange = onStateChange
 	s.sinkMu.Unlock()
 }
 
 func (s *acpPooledSession) clearSink() {
 	s.sinkMu.Lock()
+	s.turnCtx = nil
 	s.onLog = nil
 	s.finalOutput = nil
+	s.onPermission = nil
+	s.onStateChange = nil
 	s.sinkMu.Unlock()
+}
+
+func (s *acpPooledSession) emitStateChange() {
+	s.sinkMu.Lock()
+	fn := s.onStateChange
+	s.sinkMu.Unlock()
+	if fn != nil {
+		fn(s.snapshotState())
+	}
+}
+
+func (s *acpPooledSession) setModes(state *acp.SessionModeState) {
+	if state == nil {
+		return
+	}
+	modes := make([]domain.ACPSessionMode, 0, len(state.AvailableModes))
+	for _, m := range state.AvailableModes {
+		modes = append(modes, domain.ACPSessionMode{
+			ID:          m.ID,
+			Name:        m.Name,
+			Description: m.Description,
+		})
+	}
+	s.stateMu.Lock()
+	if state.CurrentModeID != "" {
+		s.currentModeID = state.CurrentModeID
+	}
+	if len(modes) > 0 {
+		s.availableModes = modes
+	}
+	s.stateMu.Unlock()
+}
+
+func (s *acpPooledSession) setCurrentModeID(modeID string) {
+	if strings.TrimSpace(modeID) == "" {
+		return
+	}
+	s.stateMu.Lock()
+	s.currentModeID = strings.TrimSpace(modeID)
+	s.stateMu.Unlock()
+}
+
+func (s *acpPooledSession) getCurrentModeID() string {
+	s.stateMu.RLock()
+	defer s.stateMu.RUnlock()
+	return s.currentModeID
+}
+
+func (s *acpPooledSession) setAvailableCommands(cmds []acp.AvailableCommand) {
+	out := make([]domain.ACPAvailableCommand, 0, len(cmds))
+	for _, c := range cmds {
+		if strings.TrimSpace(c.Name) == "" {
+			continue
+		}
+		hint := ""
+		if c.Input != nil {
+			hint = c.Input.Hint
+		}
+		out = append(out, domain.ACPAvailableCommand{
+			Name:        c.Name,
+			Description: c.Description,
+			Hint:        hint,
+		})
+	}
+	s.stateMu.Lock()
+	s.availableCommands = out
+	s.stateMu.Unlock()
+}
+
+func (s *acpPooledSession) snapshotState() domain.ACPSessionState {
+	s.stateMu.RLock()
+	defer s.stateMu.RUnlock()
+	st := domain.ACPSessionState{
+		CurrentModeID: s.currentModeID,
+	}
+	if s.profile != nil {
+		st.Profile = s.profile.Capabilities()
+	}
+	if len(s.availableModes) > 0 {
+		st.AvailableModes = append([]domain.ACPSessionMode(nil), s.availableModes...)
+	} else if s.profile != nil {
+		st.AvailableModes = s.profile.DefaultModes()
+	}
+	if st.CurrentModeID == "" && len(st.AvailableModes) > 0 {
+		st.CurrentModeID = st.AvailableModes[0].ID
+	}
+	if len(s.availableCommands) > 0 {
+		st.AvailableCommands = append([]domain.ACPAvailableCommand(nil), s.availableCommands...)
+	}
+	return st
 }
 
 func (s *acpPooledSession) emitLog(stream, text string) {
@@ -310,22 +422,38 @@ func (a *ACPAdapter) Run(ctx context.Context, req RunRequest, onStart func(pid i
 		}
 	}
 
-	sess.setSink(onLog, &finalOutput)
+	sess.setSink(ctx, onLog, &finalOutput, req.OnPermission, req.OnStateChange)
 	defer func() {
 		sess.lastUsed = time.Now()
 		sess.clearSink()
 	}()
+
+	// Apply requested permission mode if the warm/newly-created session is on a different mode.
+	if desiredMode := strings.TrimSpace(req.ACPMode); desiredMode != "" && sess.getCurrentModeID() != desiredMode {
+		modeCtx, modeCancel := context.WithTimeout(ctx, 10*time.Second)
+		if modeErr := sess.spawned.SetSessionMode(modeCtx, sess.sessionID, desiredMode); modeErr != nil {
+			sess.emitLog("system", fmt.Sprintf("ACP set mode %q warning: %v", desiredMode, modeErr))
+		} else {
+			sess.setCurrentModeID(desiredMode)
+		}
+		modeCancel()
+	}
+	sess.emitStateChange()
 
 	pid := sess.spawned.PID()
 	if onStart != nil {
 		onStart(pid)
 	}
 
+	profileID := "generic"
+	if sess.profile != nil {
+		profileID = sess.profile.ID()
+	}
 	if reused {
-		sess.emitLog("system", fmt.Sprintf("Reusing warm ACP session (pid=%d, sessionId=%s)", pid, sess.sessionID))
+		sess.emitLog("system", fmt.Sprintf("Reusing warm ACP session (profile=%s, pid=%d, sessionId=%s)", profileID, pid, sess.sessionID))
 	} else {
-		sess.emitLog("system", fmt.Sprintf("ACP session established (pid=%d, sessionId=%s, mcp_http=%v, mcp_servers=%d)",
-			pid, sess.sessionID, sess.supportsHTTP, sess.mcpCount))
+		sess.emitLog("system", fmt.Sprintf("ACP session established (profile=%s, pid=%d, sessionId=%s, mcp_http=%v, mcp_servers=%d)",
+			profileID, pid, sess.sessionID, sess.supportsHTTP, sess.mcpCount))
 	}
 
 	// Graceful session/cancel watcher
@@ -378,6 +506,43 @@ func (a *ACPAdapter) Run(ctx context.Context, req RunRequest, onStart func(pid i
 	}, nil
 }
 
+// GetSessionState returns the resolved ACP client capabilities and session
+// modes/commands. If no warm ACP process is running yet, it returns the
+// profile's default permission modes with preferredMode selected.
+func (a *ACPAdapter) GetSessionState(agent domain.Agent, sessionKey, preferredMode string) domain.ACPSessionState {
+	slotKey := acpSlotKey(strings.TrimSpace(agent.ID), sessionKey)
+	a.mu.Lock()
+	sess, ok := a.sessions[slotKey]
+	a.mu.Unlock()
+	if ok && sess != nil && sess.isAlive() {
+		return sess.snapshotState()
+	}
+	return DefaultACPSessionState(agent, preferredMode)
+}
+
+// SetSessionMode switches the ACP session mode on an active warm session if one
+// is running. When no session is running yet, applied=false is returned without
+// error so the caller can persist the desired mode for the next turn.
+func (a *ACPAdapter) SetSessionMode(ctx context.Context, agent domain.Agent, sessionKey, modeID string) (bool, domain.ACPSessionState, error) {
+	modeID = strings.TrimSpace(modeID)
+	if modeID == "" {
+		return false, domain.ACPSessionState{}, fmt.Errorf("mode_id is required")
+	}
+	slotKey := acpSlotKey(strings.TrimSpace(agent.ID), sessionKey)
+	a.mu.Lock()
+	sess, ok := a.sessions[slotKey]
+	a.mu.Unlock()
+	if !ok || sess == nil || !sess.isAlive() || sess.sessionID == "" {
+		return false, DefaultACPSessionState(agent, modeID), nil
+	}
+	if err := sess.spawned.SetSessionMode(ctx, sess.sessionID, modeID); err != nil {
+		return false, domain.ACPSessionState{}, err
+	}
+	sess.setCurrentModeID(modeID)
+	sess.emitStateChange()
+	return true, sess.snapshotState(), nil
+}
+
 func (a *ACPAdapter) evictIfSame(slotKey string, target *acpPooledSession) {
 	a.mu.Lock()
 	if cur, ok := a.sessions[slotKey]; ok && cur == target {
@@ -407,81 +572,79 @@ func (a *ACPAdapter) acquireSession(
 	}
 	a.mu.Unlock()
 
+	profile := ResolveACPClientProfile(bin, args, nil)
 	sess := &acpPooledSession{
 		key:      poolKey,
 		agentKey: agentKey,
+		profile:  profile,
 		lastUsed: time.Now(),
 	}
-	sess.setSink(onLog, finalOutput)
+	sess.setSink(ctx, onLog, finalOutput, req.OnPermission, req.OnStateChange)
+
+	getProfile := func() ACPClientProfile {
+		sess.stateMu.RLock()
+		p := sess.profile
+		sess.stateMu.RUnlock()
+		if p == nil {
+			return &genericACPProfile{}
+		}
+		return p
+	}
 
 	handler := acp.FuncClientHandler{
 		SessionUpdate: func(_ context.Context, note acp.SessionNotification) {
 			u := note.Update
 			switch u.SessionUpdate {
-			case acp.SessionUpdateAgentMessageChunk:
-				if u.Content != nil {
-					if u.Content.Text != "" {
-						sess.appendOutput(u.Content.Text)
-						sess.emitStructured("stdout", domain.RunLogKindMessage, u.Content.Text, map[string]any{
-							"delta": true,
-						})
-					} else if u.Content.Type != "" && u.Content.Type != "text" {
-						sess.emitStructured("stdout", domain.RunLogKindMessage, fmt.Sprintf("[%s]", u.Content.Type), map[string]any{
-							"delta": true,
-						})
-					}
-				}
-			case acp.SessionUpdateAgentThoughtChunk:
-				if u.Content != nil && u.Content.Text != "" {
-					sess.emitStructured("stdout", domain.RunLogKindThought, u.Content.Text, map[string]any{
-						"delta": true,
-					})
-				}
-			case acp.SessionUpdateToolCall, acp.SessionUpdateToolCallUpdate:
-				meta := map[string]any{
-					"tool_call_id": u.ToolCallID,
-					"title":        u.Title,
-					"tool_kind":    u.Kind,
-					"status":       u.Status,
-				}
-				if len(u.RawInput) > 0 {
-					meta["raw_input"] = decodeACPLogJSON(u.RawInput)
-				}
-				if len(u.RawOutput) > 0 {
-					meta["raw_output"] = decodeACPLogJSON(u.RawOutput)
-				}
-				label := u.Title
-				sess.emitStructured("stdout", domain.RunLogKindTool, label, meta)
-			case acp.SessionUpdatePlan:
-				entries := make([]map[string]any, 0, len(u.Entries))
-				for _, entry := range u.Entries {
-					entries = append(entries, map[string]any{
-						"content":  entry.Content,
-						"priority": entry.Priority,
-						"status":   entry.Status,
-					})
-				}
-				sess.emitStructured("stdout", domain.RunLogKindPlan, "updated execution plan", map[string]any{
-					"entries": entries,
-				})
 			case acp.SessionUpdateCurrentModeUpdate:
-				if u.CurrentModeID != "" {
-					sess.emitStructured("system", domain.RunLogKindSystem,
-						fmt.Sprintf("ACP mode changed to %s", u.CurrentModeID), nil)
-				}
+				sess.setCurrentModeID(u.CurrentModeID)
+				sess.emitStateChange()
+			case acp.SessionUpdateAvailableCommands:
+				sess.setAvailableCommands(u.AvailableCommands)
+				sess.emitStateChange()
+			}
+			chunks, outputDelta := getProfile().NormalizeSessionUpdate(u)
+			if outputDelta != "" {
+				sess.appendOutput(outputDelta)
+			}
+			for _, chunk := range chunks {
+				sess.emitStructured(chunk.Stream, chunk.Kind, chunk.Text, chunk.Meta)
 			}
 		},
-		RequestPermission: func(_ context.Context, permReq acp.RequestPermissionRequest) (acp.RequestPermissionResponse, error) {
-			for _, opt := range permReq.Options {
-				if opt.Kind == acp.PermissionAllowOnce || opt.Kind == acp.PermissionAllowAlways {
-					sess.emitLog("system", fmt.Sprintf("ACP permission auto-approved: %s (%s)", permReq.ToolCall.Title, opt.Name))
-					return acp.SelectPermission(opt.OptionID), nil
+		RequestPermission: func(cbCtx context.Context, permReq acp.RequestPermissionRequest) (acp.RequestPermissionResponse, error) {
+			prof := getProfile()
+			sess.sinkMu.Lock()
+			permHandler := sess.onPermission
+			tCtx := sess.turnCtx
+			sess.sinkMu.Unlock()
+
+			if permHandler != nil {
+				waitCtx := cbCtx
+				if tCtx != nil {
+					waitCtx = tCtx
 				}
+				prompt := prof.NormalizePermission(permReq)
+				decision, err := permHandler(waitCtx, prompt)
+				if err != nil {
+					return acp.CancelPermission(), nil
+				}
+				if decision.Outcome == "selected" && strings.TrimSpace(decision.OptionID) != "" {
+					return acp.SelectPermission(strings.TrimSpace(decision.OptionID)), nil
+				}
+				return acp.CancelPermission(), nil
 			}
-			if len(permReq.Options) > 0 {
-				return acp.SelectPermission(permReq.Options[0].OptionID), nil
+
+			resp := prof.DefaultAutoApproveOption(permReq)
+			if resp.Outcome.Outcome == "selected" {
+				optName := resp.Outcome.OptionID
+				for _, opt := range permReq.Options {
+					if opt.OptionID == resp.Outcome.OptionID && opt.Name != "" {
+						optName = opt.Name
+						break
+					}
+				}
+				sess.emitLog("system", fmt.Sprintf("ACP permission auto-approved: %s (%s)", permReq.ToolCall.Title, optName))
 			}
-			return acp.CancelPermission(), nil
+			return resp, nil
 		},
 	}
 
@@ -513,41 +676,35 @@ func (a *ACPAdapter) acquireSession(
 		return nil, false, fmt.Errorf("acp initialize failed: %w", err)
 	}
 
+	// Refine profile using the agent's reported AgentInfo (e.g. npx wrappers).
+	resolvedProfile := ResolveACPClientProfile(bin, args, initResp.AgentInfo)
+	sess.stateMu.Lock()
+	sess.profile = resolvedProfile
+	sess.stateMu.Unlock()
+
 	supportsHTTPMCP := initResp.AgentCapabilities.SupportsHTTPMCP()
 	mcpServers := buildACPMCPServers(req, supportsHTTPMCP)
 	sess.supportsHTTP = supportsHTTPMCP
 	sess.mcpCount = len(mcpServers)
 
-	var systemPromptVal any
-	if initResp.AgentCapabilities.SupportsSystemPrompt() {
-		// ACP v1 schema requires systemPrompt as an object {mode, content[]},
-		// not a plain string; strict agents (e.g. @agentclientprotocol/sdk)
-		// reject strings with -32602 Invalid params.
-		systemPromptVal = map[string]any{
-			"mode": "append",
-			"content": []map[string]any{{
-				"type": "text",
-				"text": fmt.Sprintf(
-					"You are %s (role: %s) collaborating inside ATeam. Use your ATeam MCP tools (send_message, upload_file, ack_message) to coordinate with teammates. To reply publicly to a chatroom message, call send_message with target_type=team and parent_id set to that message; use target_type=human only for an intentionally private reply to the Human Commander. In team/group conversations, use delivery_policy=mentioned with mention_agent_ids for agents who must act, none for share-only updates, and all only for intentional broadcasts.",
-					req.Agent.Name, req.Agent.Role,
-				),
-			}},
-		}
-	}
+	systemPromptVal := resolvedProfile.BuildSystemPrompt(req, initResp.AgentCapabilities, req.Interactive)
 
 	// 2. session/load (if resuming & supported) or session/new
 	sessionID := strings.TrimSpace(req.SessionID)
 	sessCtx, sessCancel := context.WithTimeout(ctx, 15*time.Second)
 	var sessErr error
 	if sessionID != "" && initResp.AgentCapabilities != nil && initResp.AgentCapabilities.LoadSession {
-		_, sessErr = spawned.LoadSession(sessCtx, acp.LoadSessionRequest{
+		loadResp, err := spawned.LoadSession(sessCtx, acp.LoadSessionRequest{
 			SessionID:    sessionID,
 			Cwd:          cwd,
 			MCPServers:   mcpServers,
 			SystemPrompt: systemPromptVal,
 		})
+		sessErr = err
 		if sessErr != nil {
 			sessionID = ""
+		} else if loadResp != nil {
+			sess.setModes(loadResp.Modes)
 		}
 	}
 	if sessionID == "" {
@@ -560,6 +717,7 @@ func (a *ACPAdapter) acquireSession(
 			sessErr = err
 		} else {
 			sessionID = newResp.SessionID
+			sess.setModes(newResp.Modes)
 			sessErr = nil
 		}
 	}

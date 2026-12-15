@@ -127,6 +127,7 @@ type DMSessionModel struct {
 	Title            string     `gorm:"type:text;not null;default:''"`
 	WorkingDir       string     `gorm:"type:text;not null;default:''"`
 	WorktreeEnabled  *bool      `gorm:"type:boolean"`
+	ACPMode          string     `gorm:"type:text;not null;default:''"`
 	RuntimeSessionID string     `gorm:"type:text;not null;default:''"`
 	CreatedAt        time.Time  `gorm:"not null"`
 	UpdatedAt        time.Time  `gorm:"not null"`
@@ -456,6 +457,7 @@ func (m DMSessionModel) toDomain() domain.DMSession {
 		Title:            m.Title,
 		WorkingDir:       m.WorkingDir,
 		WorktreeEnabled:  m.WorktreeEnabled,
+		ACPMode:          m.ACPMode,
 		RuntimeSessionID: m.RuntimeSessionID,
 		CreatedAt:        m.CreatedAt.UTC(),
 		UpdatedAt:        m.UpdatedAt.UTC(),

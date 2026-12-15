@@ -465,3 +465,114 @@ func (s *Server) handleGetAgentFileDiff(c *gin.Context) {
 	}
 	c.JSON(http.StatusOK, gin.H{"file": diff})
 }
+
+func (s *Server) handleListACPProfiles(c *gin.Context) {
+	c.JSON(http.StatusOK, gin.H{
+		"profiles": runtime.DefaultACPClientRegistry().Profiles(),
+	})
+}
+
+func (s *Server) handleGetAgentACPState(c *gin.Context) {
+	actor := actorFromGin(c)
+	teamID := c.Param("teamID")
+	agentID := c.Param("agentID")
+	dmSessionID := c.Query("dm_session_id")
+	if err := s.hub.AssertTeamAccess(actor, teamID); err != nil {
+		writeServiceError(c, err)
+		return
+	}
+	if s.supervisor != nil {
+		state, err := s.supervisor.GetACPSessionState(c.Request.Context(), actor, teamID, agentID, dmSessionID)
+		if err != nil {
+			writeServiceError(c, err)
+			return
+		}
+		c.JSON(http.StatusOK, gin.H{"state": state})
+		return
+	}
+	agent, err := s.hub.Store().GetAgent(c.Request.Context(), teamID, agentID)
+	if err != nil {
+		writeServiceError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{
+		"state": runtime.DefaultACPSessionState(*agent, ""),
+	})
+}
+
+func (s *Server) handleSetAgentACPMode(c *gin.Context) {
+	if s.supervisor == nil {
+		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "local dispatcher is not enabled"})
+		return
+	}
+	actor := actorFromGin(c)
+	teamID := c.Param("teamID")
+	agentID := c.Param("agentID")
+	var body struct {
+		DMSessionID string `json:"dm_session_id"`
+		ModeID      string `json:"mode_id"`
+	}
+	if err := c.ShouldBindJSON(&body); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid json body"})
+		return
+	}
+	state, err := s.supervisor.SetACPSessionMode(c.Request.Context(), actor, teamID, agentID, body.DMSessionID, body.ModeID)
+	if err != nil {
+		writeServiceError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"state": state})
+}
+
+func (s *Server) handleListACPPermissions(c *gin.Context) {
+	actor := actorFromGin(c)
+	teamID := c.Param("teamID")
+	if err := s.hub.AssertTeamAccess(actor, teamID); err != nil {
+		writeServiceError(c, err)
+		return
+	}
+	if s.supervisor == nil {
+		c.JSON(http.StatusOK, gin.H{"permissions": []any{}})
+		return
+	}
+	perms := s.supervisor.ListPendingPermissions(
+		teamID,
+		strings.TrimSpace(c.Query("agent_id")),
+		strings.TrimSpace(c.Query("dm_session_id")),
+		strings.TrimSpace(c.Query("run_id")),
+	)
+	c.JSON(http.StatusOK, gin.H{"permissions": perms})
+}
+
+func (s *Server) handleRespondACPPermission(c *gin.Context) {
+	if s.supervisor == nil {
+		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "local dispatcher is not enabled"})
+		return
+	}
+	actor := actorFromGin(c)
+	if !actor.IsHuman() {
+		c.JSON(http.StatusForbidden, gin.H{"error": "only human commander can respond to ACP permissions"})
+		return
+	}
+	teamID := c.Param("teamID")
+	permissionID := c.Param("permissionID")
+	if err := s.hub.AssertTeamAccess(actor, teamID); err != nil {
+		writeServiceError(c, err)
+		return
+	}
+	var body struct {
+		Outcome  string `json:"outcome"`
+		OptionID string `json:"option_id"`
+	}
+	if err := c.ShouldBindJSON(&body); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid json body"})
+		return
+	}
+	perm, err := s.supervisor.RespondPermission(teamID, permissionID, body.Outcome, body.OptionID)
+	if err != nil {
+		writeServiceError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"permission": perm})
+}
+

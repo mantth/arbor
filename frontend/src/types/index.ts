@@ -80,6 +80,7 @@ export interface DMSession {
   title: string;
   working_dir?: string;
   worktree_enabled?: boolean;
+  acp_mode?: string;
   runtime_session_id?: string;
   created_at: string;
   updated_at: string;
@@ -207,10 +208,77 @@ export interface RunLogChunk {
   agent_id: string;
   agent_name?: string;
   stream: 'stdout' | 'stderr' | 'system' | string;
-  kind?: 'message' | 'thought' | 'tool' | 'plan' | 'system' | 'stderr' | string;
+  kind?: 'message' | 'thought' | 'tool' | 'plan' | 'permission' | 'system' | 'stderr' | string;
   text: string;
   meta?: Record<string, unknown>;
   timestamp: string;
+}
+
+export interface ACPClientProfileInfo {
+  id: string;
+  label: string;
+  supports_interactive_chat: boolean;
+  supports_permissions: boolean;
+  supports_diff: boolean;
+  supports_modes: boolean;
+}
+
+export interface ACPLocation {
+  path: string;
+  line?: number;
+}
+
+export interface ACPDiffBlock {
+  path: string;
+  old_text?: string;
+  new_text: string;
+  is_new?: boolean;
+}
+
+export interface ACPPermissionOption {
+  option_id: string;
+  name: string;
+  kind: 'allow_once' | 'allow_always' | 'reject_once' | 'reject_always' | string;
+}
+
+export interface ACPPermissionRequest {
+  id: string;
+  team_id: string;
+  run_id: string;
+  agent_id: string;
+  dm_session_id?: string;
+  tool_call_id?: string;
+  title: string;
+  tool_kind?: string;
+  command?: string;
+  locations?: ACPLocation[];
+  diffs?: ACPDiffBlock[];
+  raw_input?: unknown;
+  options: ACPPermissionOption[];
+  status: 'pending' | 'resolved' | 'canceled' | string;
+  outcome?: 'selected' | 'cancelled' | string;
+  selected_option_id?: string;
+  selected_label?: string;
+  created_at: string;
+}
+
+export interface ACPSessionMode {
+  id: string;
+  name: string;
+  description?: string;
+}
+
+export interface ACPAvailableCommand {
+  name: string;
+  description?: string;
+  hint?: string;
+}
+
+export interface ACPSessionState {
+  profile: ACPClientProfileInfo;
+  current_mode_id?: string;
+  available_modes?: ACPSessionMode[];
+  available_commands?: ACPAvailableCommand[];
 }
 
 export interface IDEClientInfo {

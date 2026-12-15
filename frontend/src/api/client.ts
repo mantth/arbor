@@ -1,4 +1,7 @@
 import type {
+  ACPClientProfileInfo,
+  ACPPermissionRequest,
+  ACPSessionState,
   AccessPlugin,
   Agent,
   AgentDiffSummary,
@@ -240,6 +243,52 @@ export const api = {
 
   listLocalRuntimes: () =>
     request<{ runtimes: DetectedRuntime[] }>('/api/v1/local/runtimes').then((r) => r.runtimes || []),
+  listACPProfiles: () =>
+    request<{ profiles: ACPClientProfileInfo[] }>('/api/v1/local/acp-profiles').then(
+      (r) => r.profiles || [],
+    ),
+  getAgentACPState: (teamId: string, agentId: string, dmSessionId?: string) => {
+    const sp = new URLSearchParams();
+    if (dmSessionId) sp.set('dm_session_id', dmSessionId);
+    const qs = sp.toString();
+    return request<{ state: ACPSessionState }>(
+      `/api/v1/teams/${teamId}/agents/${agentId}/acp-state${qs ? `?${qs}` : ''}`,
+    ).then((r) => r.state);
+  },
+  setAgentACPMode: (
+    teamId: string,
+    agentId: string,
+    payload: { dm_session_id?: string; mode_id: string },
+  ) =>
+    request<{ state: ACPSessionState }>(`/api/v1/teams/${teamId}/agents/${agentId}/acp-mode`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }).then((r) => r.state),
+  listACPPermissions: (
+    teamId: string,
+    params: { agent_id?: string; dm_session_id?: string; run_id?: string } = {},
+  ) => {
+    const sp = new URLSearchParams();
+    if (params.agent_id) sp.set('agent_id', params.agent_id);
+    if (params.dm_session_id) sp.set('dm_session_id', params.dm_session_id);
+    if (params.run_id) sp.set('run_id', params.run_id);
+    const qs = sp.toString();
+    return request<{ permissions: ACPPermissionRequest[] }>(
+      `/api/v1/teams/${teamId}/acp/permissions${qs ? `?${qs}` : ''}`,
+    ).then((r) => r.permissions || []);
+  },
+  respondACPPermission: (
+    teamId: string,
+    permissionId: string,
+    payload: { outcome: 'selected' | 'cancelled'; option_id?: string },
+  ) =>
+    request<{ permission: ACPPermissionRequest }>(
+      `/api/v1/teams/${teamId}/acp/permissions/${permissionId}/respond`,
+      {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      },
+    ).then((r) => r.permission),
   listTerminalShells: () => request<TerminalShellsInfo>('/api/v1/local/terminal-shells'),
   testLocalRuntime: (payload: { runtime_type: RuntimeType; binary_path?: string }) =>
     request<{ runtime: DetectedRuntime }>('/api/v1/local/runtimes/test', {

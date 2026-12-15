@@ -356,6 +356,11 @@ func formatRunLogLine(kind, stream, text string, meta map[string]any, ts time.Ti
 		}
 	case domain.RunLogKindPlan:
 		display = "[plan] " + text
+	case domain.RunLogKindPermission:
+		display = "[permission] " + text
+		if status, _ := meta["status"].(string); status != "" {
+			display += " (" + status + ")"
+		}
 	}
 	return fmt.Sprintf("[%s][%s] %s\n", ts.Format(time.RFC3339), stream, display)
 }
@@ -450,6 +455,13 @@ func appendCompactedRunLogEntry(out []domain.RunLogChunk, entry domain.RunLogChu
 				last.Timestamp = entry.Timestamp
 				return out
 			}
+		case domain.RunLogKindPermission:
+			id := runLogMetaString(entry.Meta, "permission_id")
+			if last.Kind == entry.Kind && id != "" && id == runLogMetaString(last.Meta, "permission_id") {
+				mergeToolLogEntry(last, entry)
+				last.Timestamp = entry.Timestamp
+				return out
+			}
 		case domain.RunLogKindPlan:
 			if last.Kind == entry.Kind {
 				last.Text = entry.Text
@@ -492,6 +504,22 @@ func mergeToolLogEntry(last *domain.RunLogChunk, next domain.RunLogChunk) {
 		switch typed := value.(type) {
 		case string:
 			if typed != "" {
+				last.Meta[key] = typed
+			}
+		case []domain.ACPDiffBlock:
+			if len(typed) > 0 {
+				last.Meta[key] = typed
+			}
+		case []domain.ACPLocation:
+			if len(typed) > 0 {
+				last.Meta[key] = typed
+			}
+		case []domain.ACPPermissionOption:
+			if len(typed) > 0 {
+				last.Meta[key] = typed
+			}
+		case []any:
+			if len(typed) > 0 {
 				last.Meta[key] = typed
 			}
 		default:
