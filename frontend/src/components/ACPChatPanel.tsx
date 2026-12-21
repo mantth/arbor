@@ -594,7 +594,15 @@ function formatJson(value: unknown): string {
   }
 }
 
-function ToolCallCard({ item, isZh }: { item: ParsedEventItem; isZh: boolean }) {
+function ToolCallCard({
+  item,
+  isZh,
+  defaultOpen = false,
+}: {
+  item: ParsedEventItem;
+  isZh: boolean;
+  defaultOpen?: boolean;
+}) {
   const hasDiffs = Boolean(item.diffs && item.diffs.length > 0);
   const hasDetails = Boolean(
     item.command ||
@@ -604,7 +612,7 @@ function ToolCallCard({ item, isZh }: { item: ParsedEventItem; isZh: boolean }) 
       item.rawOutput !== undefined ||
       (item.locations && item.locations.length > 0),
   );
-  const [open, setOpen] = useState(hasDiffs || Boolean(item.command));
+  const [open, setOpen] = useState(defaultOpen && hasDetails);
   const [showRaw, setShowRaw] = useState(false);
 
   return (
@@ -865,6 +873,151 @@ function PlanCard({ entries, isZh }: { entries: PlanEntry[]; isZh: boolean }) {
           </div>
         ))}
       </div>
+    </div>
+  );
+}
+
+type TurnSegment =
+  | { type: 'steps'; key: string; items: ParsedEventItem[]; isTrailing: boolean }
+  | { type: 'item'; key: string; item: ParsedEventItem };
+
+function isWorkStepItem(item: ParsedEventItem): boolean {
+  return item.type === 'thought' || item.type === 'tool' || item.type === 'plan';
+}
+
+function groupTurnItems(items: ParsedEventItem[]): TurnSegment[] {
+  const segments: TurnSegment[] = [];
+  let buffer: ParsedEventItem[] = [];
+
+  const flush = (isTrailing: boolean) => {
+    if (buffer.length === 0) return;
+    segments.push({
+      type: 'steps',
+      key: `steps-${buffer[0].key}`,
+      items: buffer,
+      isTrailing,
+    });
+    buffer = [];
+  };
+
+  for (let i = 0; i < items.length; i += 1) {
+    const item = items[i];
+    if (isWorkStepItem(item)) {
+      buffer.push(item);
+    } else {
+      flush(false);
+      segments.push({ type: 'item', key: item.key, item });
+    }
+  }
+  flush(true);
+  return segments;
+}
+
+const AUTO_COLLAPSE_ACTIVE_STEP_THRESHOLD = 3;
+
+function WorkStepsGroup({
+  items,
+  isActive,
+  isZh,
+}: {
+  items: ParsedEventItem[];
+  isActive: boolean;
+  isZh: boolean;
+}) {
+  const [manualOpen, setManualOpen] = useState<boolean | null>(null);
+
+  const autoOpen = isActive && items.length <= AUTO_COLLAPSE_ACTIVE_STEP_THRESHOLD;
+  const open = manualOpen ?? autoOpen;
+
+  let thoughtCount = 0;
+  let toolCount = 0;
+  let planCount = 0;
+  let hasFailedTool = false;
+  let hasInProgressTool = false;
+  let latestLabel = '';
+
+  for (const item of items) {
+    if (item.type === 'thought') {
+      thoughtCount += 1;
+    } else if (item.type === 'tool') {
+      toolCount += 1;
+      const st = (item.status || '').toLowerCase();
+      if (st === 'failed' || st === 'error') hasFailedTool = true;
+      if (st === 'pending' || st === 'in_progress' || st === 'running') hasInProgressTool = true;
+      latestLabel = item.title || item.command || item.text || latestLabel;
+    } else if (item.type === 'plan') {
+      planCount += 1;
+    }
+  }
+
+  const parts: string[] = [];
+  if (thoughtCount > 0) {
+    parts.push(
+      isZh ? `${thoughtCount} 次思考` : `${thoughtCount} ${thoughtCount === 1 ? 'thought' : 'thoughts'}`,
+    );
+  }
+  if (toolCount > 0) {
+    parts.push(
+      isZh ? `${toolCount} 次工具调用` : `${toolCount} ${toolCount === 1 ? 'tool call' : 'tool calls'}`,
+    );
+  }
+  if (planCount > 0) {
+    parts.push(
+      isZh ? `${planCount} 次计划` : `${planCount} ${planCount === 1 ? 'plan' : 'plans'}`,
+    );
+  }
+
+  const working = isActive || hasInProgressTool;
+  const summaryTitle = working
+    ? isZh
+      ? `执行中 · ${parts.join(' · ')}`
+      : `Working · ${parts.join(' · ')}`
+    : isZh
+      ? `执行过程 · ${parts.join(' · ')}`
+      : `Work steps · ${parts.join(' · ')}`;
+
+  return (
+    <div className="overflow-hidden rounded-xl border border-slate-200/70 bg-slate-50/50 dark:border-slate-800/80 dark:bg-slate-900/50">
+      <button
+        type="button"
+        onClick={() => setManualOpen(!open)}
+        aria-expanded={open}
+        className="flex w-full items-center gap-2 px-3 py-2 text-left text-[11px] font-medium text-slate-600 transition hover:bg-slate-100/70 dark:text-slate-300 dark:hover:bg-slate-800/60"
+      >
+        {working ? (
+          <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-indigo-500" />
+        ) : hasFailedTool ? (
+          <XCircle className="h-3.5 w-3.5 shrink-0 text-rose-500" />
+        ) : (
+          <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-emerald-500" />
+        )}
+        <span className="shrink-0">{summaryTitle}</span>
+        {!open && latestLabel && (
+          <span className="min-w-0 flex-1 truncate font-normal text-slate-400 dark:text-slate-500">
+            · {latestLabel}
+          </span>
+        )}
+        {open && <span className="flex-1" />}
+        <ChevronDown
+          className={`h-3.5 w-3.5 shrink-0 text-slate-400 transition-transform ${
+            open ? 'rotate-180' : ''
+          }`}
+        />
+      </button>
+
+      {open && (
+        <div className="space-y-2 border-t border-slate-200/60 px-2.5 py-2.5 dark:border-slate-800/80">
+          {items.map((item) => {
+            if (item.type === 'thought') {
+              return <ThoughtAccordion key={item.key} text={item.text} isZh={isZh} />;
+            }
+            if (item.type === 'plan') {
+              return <PlanCard key={item.key} entries={item.entries || []} isZh={isZh} />;
+            }
+            return <ToolCallCard key={item.key} item={item} isZh={isZh} />;
+          })}
+        </div>
+      )}
     </div>
   );
 }
@@ -1166,16 +1319,18 @@ export function ACPChatPanel({
                       size="xs"
                     />
                     <div className="min-w-0 flex-1 space-y-2.5">
-                      {items.map((item) => {
-                        if (item.type === 'thought') {
-                          return <ThoughtAccordion key={item.key} text={item.text} isZh={isZh} />;
+                      {groupTurnItems(items).map((segment) => {
+                        if (segment.type === 'steps') {
+                          return (
+                            <WorkStepsGroup
+                              key={segment.key}
+                              items={segment.items}
+                              isActive={Boolean(isRunning && segment.isTrailing)}
+                              isZh={isZh}
+                            />
+                          );
                         }
-                        if (item.type === 'plan') {
-                          return <PlanCard key={item.key} entries={item.entries || []} isZh={isZh} />;
-                        }
-                        if (item.type === 'tool') {
-                          return <ToolCallCard key={item.key} item={item} isZh={isZh} />;
-                        }
+                        const item = segment.item;
                         if (item.type === 'permission') {
                           const liveMatch = activePendingPerms.find((p) => p.id === item.permissionId);
                           return (
