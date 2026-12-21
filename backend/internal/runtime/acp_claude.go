@@ -42,6 +42,10 @@ func (p *claudeCodeACPProfile) DefaultModes() []domain.ACPSessionMode {
 	}
 }
 
+func (p *claudeCodeACPProfile) NonInteractiveMode() string {
+	return "bypassPermissions"
+}
+
 func (p *claudeCodeACPProfile) Match(binaryPath string, extraArgs []string, agentInfo *acp.Implementation) bool {
 	if isClaudeCodeACPIdentifier(binaryPath) {
 		return true

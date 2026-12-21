@@ -26,6 +26,7 @@ type acpPooledSession struct {
 	sessionID    string
 	supportsHTTP bool
 	mcpCount     int
+	interactive  bool
 	profile      ACPClientProfile
 
 	// Active turn sink (swapped atomically under sinkMu for each Run)
@@ -129,6 +130,33 @@ func (s *acpPooledSession) getCurrentModeID() string {
 	s.stateMu.RLock()
 	defer s.stateMu.RUnlock()
 	return s.currentModeID
+}
+
+func (s *acpPooledSession) getProfile() ACPClientProfile {
+	s.stateMu.RLock()
+	p := s.profile
+	s.stateMu.RUnlock()
+	if p == nil {
+		return &genericACPProfile{}
+	}
+	return p
+}
+
+func (s *acpPooledSession) hasKnownModes() bool {
+	s.stateMu.RLock()
+	defer s.stateMu.RUnlock()
+	return len(s.availableModes) > 0
+}
+
+func (s *acpPooledSession) hasMode(modeID string) bool {
+	s.stateMu.RLock()
+	defer s.stateMu.RUnlock()
+	for _, m := range s.availableModes {
+		if m.ID == modeID {
+			return true
+		}
+	}
+	return false
 }
 
 func (s *acpPooledSession) setAvailableCommands(cmds []acp.AvailableCommand) {
@@ -401,7 +429,7 @@ func (a *ACPAdapter) Run(ctx context.Context, req RunRequest, onStart func(pid i
 		agentKey = "anon:" + bin + "|" + cwd
 	}
 	slotKey := acpSlotKey(agentKey, req.SessionKey)
-	poolKey := slotKey + "|" + bin + "|" + cwd + "|" + strings.Join(args, "\x00")
+	poolKey := fmt.Sprintf("%s|%s|%s|%s|interactive=%t", slotKey, bin, cwd, strings.Join(args, "\x00"), req.Interactive)
 
 	var finalOutput strings.Builder
 
@@ -428,11 +456,32 @@ func (a *ACPAdapter) Run(ctx context.Context, req RunRequest, onStart func(pid i
 		sess.clearSink()
 	}()
 
-	// Apply requested permission mode if the warm/newly-created session is on a different mode.
-	if desiredMode := strings.TrimSpace(req.ACPMode); desiredMode != "" && sess.getCurrentModeID() != desiredMode {
+	// Apply requested permission mode. In non-interactive collaboration runs
+	// (normal chatroom/group/DM chat without a permission approval UI), switch
+	// to the profile's non-interactive mode (e.g. bypassPermissions for Claude
+	// Code ACP) so collaboration MCP calls are never blocked by restrictive
+	// modes such as plan or dontAsk.
+	desiredMode := strings.TrimSpace(req.ACPMode)
+	if !req.Interactive && desiredMode == "" {
+		if candidate := strings.TrimSpace(sess.getProfile().NonInteractiveMode()); candidate != "" {
+			if !sess.hasKnownModes() || sess.hasMode(candidate) {
+				desiredMode = candidate
+			} else if isRestrictiveACPMode(sess.getCurrentModeID()) && sess.hasMode("default") {
+				desiredMode = "default"
+			}
+		}
+	}
+	if desiredMode != "" && sess.getCurrentModeID() != desiredMode {
 		modeCtx, modeCancel := context.WithTimeout(ctx, 10*time.Second)
 		if modeErr := sess.spawned.SetSessionMode(modeCtx, sess.sessionID, desiredMode); modeErr != nil {
 			sess.emitLog("system", fmt.Sprintf("ACP set mode %q warning: %v", desiredMode, modeErr))
+			if !req.Interactive && desiredMode != "default" && isRestrictiveACPMode(sess.getCurrentModeID()) {
+				fallbackCtx, fallbackCancel := context.WithTimeout(ctx, 10*time.Second)
+				if fbErr := sess.spawned.SetSessionMode(fallbackCtx, sess.sessionID, "default"); fbErr == nil {
+					sess.setCurrentModeID("default")
+				}
+				fallbackCancel()
+			}
 		} else {
 			sess.setCurrentModeID(desiredMode)
 		}
@@ -506,23 +555,33 @@ func (a *ACPAdapter) Run(ctx context.Context, req RunRequest, onStart func(pid i
 	}, nil
 }
 
+func isRestrictiveACPMode(modeID string) bool {
+	switch strings.TrimSpace(modeID) {
+	case "plan", "dontAsk":
+		return true
+	default:
+		return false
+	}
+}
+
 // GetSessionState returns the resolved ACP client capabilities and session
-// modes/commands. If no warm ACP process is running yet, it returns the
-// profile's default permission modes with preferredMode selected.
+// modes/commands. If no warm interactive ACP process is running yet, it returns
+// the profile's default permission modes with preferredMode selected.
 func (a *ACPAdapter) GetSessionState(agent domain.Agent, sessionKey, preferredMode string) domain.ACPSessionState {
 	slotKey := acpSlotKey(strings.TrimSpace(agent.ID), sessionKey)
 	a.mu.Lock()
 	sess, ok := a.sessions[slotKey]
 	a.mu.Unlock()
-	if ok && sess != nil && sess.isAlive() {
+	if ok && sess != nil && sess.isAlive() && sess.interactive {
 		return sess.snapshotState()
 	}
 	return DefaultACPSessionState(agent, preferredMode)
 }
 
-// SetSessionMode switches the ACP session mode on an active warm session if one
-// is running. When no session is running yet, applied=false is returned without
-// error so the caller can persist the desired mode for the next turn.
+// SetSessionMode switches the ACP session mode on an active warm interactive
+// session if one is running. When no interactive session is running yet,
+// applied=false is returned without error so the caller can persist the desired
+// mode for the next interactive turn.
 func (a *ACPAdapter) SetSessionMode(ctx context.Context, agent domain.Agent, sessionKey, modeID string) (bool, domain.ACPSessionState, error) {
 	modeID = strings.TrimSpace(modeID)
 	if modeID == "" {
@@ -532,7 +591,7 @@ func (a *ACPAdapter) SetSessionMode(ctx context.Context, agent domain.Agent, ses
 	a.mu.Lock()
 	sess, ok := a.sessions[slotKey]
 	a.mu.Unlock()
-	if !ok || sess == nil || !sess.isAlive() || sess.sessionID == "" {
+	if !ok || sess == nil || !sess.isAlive() || !sess.interactive || sess.sessionID == "" {
 		return false, DefaultACPSessionState(agent, modeID), nil
 	}
 	if err := sess.spawned.SetSessionMode(ctx, sess.sessionID, modeID); err != nil {
@@ -574,22 +633,15 @@ func (a *ACPAdapter) acquireSession(
 
 	profile := ResolveACPClientProfile(bin, args, nil)
 	sess := &acpPooledSession{
-		key:      poolKey,
-		agentKey: agentKey,
-		profile:  profile,
-		lastUsed: time.Now(),
+		key:         poolKey,
+		agentKey:    agentKey,
+		interactive: req.Interactive,
+		profile:     profile,
+		lastUsed:    time.Now(),
 	}
 	sess.setSink(ctx, onLog, finalOutput, req.OnPermission, req.OnStateChange)
 
-	getProfile := func() ACPClientProfile {
-		sess.stateMu.RLock()
-		p := sess.profile
-		sess.stateMu.RUnlock()
-		if p == nil {
-			return &genericACPProfile{}
-		}
-		return p
-	}
+	getProfile := sess.getProfile
 
 	handler := acp.FuncClientHandler{
 		SessionUpdate: func(_ context.Context, note acp.SessionNotification) {

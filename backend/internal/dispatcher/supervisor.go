@@ -683,7 +683,7 @@ func (s *Supervisor) executeItem(
 
 	desiredACPMode := ""
 	var onStateChange func(domain.ACPSessionState)
-	if agent.RuntimeType == domain.RuntimeACP && channelType == domain.RunChannelDM {
+	if interactiveACP {
 		if dmSess != nil && strings.TrimSpace(dmSess.ACPMode) != "" {
 			desiredACPMode = strings.TrimSpace(dmSess.ACPMode)
 		} else {

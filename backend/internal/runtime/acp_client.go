@@ -45,6 +45,7 @@ type ACPClientProfile interface {
 	Match(binaryPath string, extraArgs []string, agentInfo *acp.Implementation) bool
 	Capabilities() domain.ACPClientProfileInfo
 	DefaultModes() []domain.ACPSessionMode
+	NonInteractiveMode() string
 	BuildSystemPrompt(req RunRequest, caps *acp.AgentCapabilities, interactive bool) any
 	NormalizeSessionUpdate(update acp.SessionUpdate) (chunks []LogChunk, outputDelta string)
 	NormalizePermission(req acp.RequestPermissionRequest) ACPPermissionPrompt
@@ -164,6 +165,7 @@ func (g *genericACPProfile) Capabilities() domain.ACPClientProfileInfo {
 	}
 }
 func (g *genericACPProfile) DefaultModes() []domain.ACPSessionMode { return nil }
+func (g *genericACPProfile) NonInteractiveMode() string            { return "" }
 
 func (g *genericACPProfile) BuildSystemPrompt(req RunRequest, caps *acp.AgentCapabilities, interactive bool) any {
 	return buildDefaultACPSystemPrompt(req, caps, interactive)

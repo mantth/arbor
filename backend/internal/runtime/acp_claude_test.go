@@ -137,3 +137,139 @@ func TestACPAdapterInteractivePermissionHandler(t *testing.T) {
 		t.Fatalf("expected applied=false and CurrentModeID=acceptEdits on cold start, got applied=%v state=%+v", applied, nextState)
 	}
 }
+
+const mockClaudeACPAgentPy = `
+import json, sys
+
+current_mode = "default"
+available_modes = [
+    {"id": "default", "name": "Default"},
+    {"id": "acceptEdits", "name": "Accept Edits"},
+    {"id": "plan", "name": "Plan"},
+    {"id": "dontAsk", "name": "Don't Ask"},
+    {"id": "bypassPermissions", "name": "Bypass Permissions"},
+]
+last_system_prompt = ""
+
+for raw in sys.stdin:
+    raw = raw.strip()
+    if not raw:
+        continue
+    msg = json.loads(raw)
+    mid = msg.get("id")
+    method = msg.get("method")
+    params = msg.get("params") or {}
+
+    if method == "initialize":
+        print(json.dumps({
+            "jsonrpc": "2.0",
+            "id": mid,
+            "result": {
+                "protocolVersion": 1,
+                "agentInfo": {"name": "claude-code-acp", "version": "1.0.0"},
+                "agentCapabilities": {
+                    "loadSession": False,
+                    "mcpCapabilities": {"http": True},
+                    "sessionCapabilities": {"systemPrompt": True}
+                }
+            }
+        }), flush=True)
+    elif method == "session/new":
+        sp = params.get("systemPrompt") or {}
+        contents = sp.get("content") or []
+        if contents and isinstance(contents[0], dict):
+            last_system_prompt = contents[0].get("text", "")
+        print(json.dumps({
+            "jsonrpc": "2.0",
+            "id": mid,
+            "result": {
+                "sessionId": "sess_claude_1",
+                "modes": {
+                    "currentModeId": current_mode,
+                    "availableModes": available_modes,
+                }
+            }
+        }), flush=True)
+    elif method == "session/set_mode":
+        current_mode = params.get("modeId", current_mode)
+        print(json.dumps({"jsonrpc": "2.0", "id": mid, "result": {}}), flush=True)
+    elif method == "session/prompt":
+        is_interactive_prompt = "interactive ACP chat view" in last_system_prompt
+        print(json.dumps({
+            "jsonrpc": "2.0",
+            "method": "session/update",
+            "params": {
+                "sessionId": params.get("sessionId"),
+                "update": {
+                    "sessionUpdate": "agent_message_chunk",
+                    "content": {
+                        "type": "text",
+                        "text": f"mode={current_mode} interactive_prompt={is_interactive_prompt}"
+                    }
+                }
+            }
+        }), flush=True)
+        print(json.dumps({"jsonrpc": "2.0", "id": mid, "result": {"stopReason": "end_turn"}}), flush=True)
+`
+
+func TestACPAdapterNonInteractiveClaudeModeAndIsolation(t *testing.T) {
+	adapter := NewACPAdapter()
+	defer adapter.Close()
+
+	ws := t.TempDir()
+	agent := domain.Agent{
+		ID:          "agt_claude_mode",
+		TeamID:      "team_1",
+		Name:        "claude-worker",
+		Role:        domain.RoleDeveloper,
+		RuntimeType: domain.RuntimeACP,
+		BinaryPath:  acpMockAgentPython(),
+	}
+	baseReq := RunRequest{
+		RunID:        "run_1",
+		Agent:        agent,
+		Prompt:       "hello",
+		WorkspaceDir: ws,
+		ServerURL:    "http://127.0.0.1:19999",
+		MCPServerURL: "http://127.0.0.1:19999/mcp",
+		AgentToken:   "at_test_token",
+		SessionKey:   "dm:dms_1",
+		ExtraArgs:    []string{"-u", "-c", mockClaudeACPAgentPy},
+	}
+
+	// 1. Interactive turn explicitly sets plan mode.
+	interactiveReq := baseReq
+	interactiveReq.Interactive = true
+	interactiveReq.ACPMode = "plan"
+	res1, err := adapter.Run(context.Background(), interactiveReq, nil, nil)
+	if err != nil {
+		t.Fatalf("interactive Run failed: %v", err)
+	}
+	if res1.FinalOutput != "mode=plan interactive_prompt=True" {
+		t.Fatalf("unexpected interactive output: %q", res1.FinalOutput)
+	}
+	if st := adapter.GetSessionState(agent, "dm:dms_1", "plan"); st.CurrentModeID != "plan" {
+		t.Fatalf("expected interactive session state mode=plan, got %+v", st)
+	}
+
+	// 2. Switching to normal chat on the same DM session must NOT reuse the
+	// interactive session/prompt or keep plan mode; it switches to bypassPermissions.
+	normalReq := baseReq
+	normalReq.RunID = "run_2"
+	normalReq.Interactive = false
+	normalReq.ACPMode = ""
+	res2, err := adapter.Run(context.Background(), normalReq, nil, nil)
+	if err != nil {
+		t.Fatalf("normal chat Run failed: %v", err)
+	}
+	if res2.FinalOutput != "mode=bypassPermissions interactive_prompt=False" {
+		t.Fatalf("unexpected normal chat output: %q", res2.FinalOutput)
+	}
+
+	// 3. Querying interactive session state must not leak bypassPermissions from
+	// the non-interactive warm session.
+	if st := adapter.GetSessionState(agent, "dm:dms_1", "plan"); st.CurrentModeID != "plan" {
+		t.Fatalf("expected persisted interactive mode=plan to remain intact, got %+v", st)
+	}
+}
+
