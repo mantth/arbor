@@ -1885,6 +1885,31 @@ export function CollaborationFeed({
 
           // System Notice: centered compact pill
           if (isSystem) {
+            const isDeletedApproval =
+              msg.kind === 'approval_notice' && msg.metadata?.decision === 'deleted';
+            if (isDeletedApproval) {
+              const targetMatch = /^Approval request for (.+) was deleted$/.exec(msg.title || '');
+              const targetName = targetMatch?.[1]?.trim();
+              const shortLabel = isZh
+                ? targetName
+                  ? `已删除发给 ${targetName} 的审批`
+                  : '已删除审批'
+                : targetName
+                  ? `Deleted approval for ${targetName}`
+                  : 'Approval deleted';
+              const detailTip = (msg.body || msg.title || shortLabel).replace(/\*\*/g, '');
+              return (
+                <div key={msg.id} className="flex justify-center py-0.5">
+                  <span
+                    title={detailTip}
+                    className="inline-flex max-w-full items-center gap-1.5 rounded-full bg-slate-100/90 px-3 py-1 text-[11px] text-slate-500 dark:bg-slate-800/80 dark:text-slate-400"
+                  >
+                    <Trash2 className="h-3 w-3 shrink-0 text-slate-400" />
+                    <span className="truncate">{shortLabel}</span>
+                  </span>
+                </div>
+              );
+            }
             return (
               <div key={msg.id} className="flex justify-center">
                 <div className="max-w-xl rounded-xl border border-transparent bg-white/80 px-3.5 py-2 text-center text-[11px] text-slate-600 dark:border-transparent dark:bg-slate-900/80 dark:text-slate-400">
