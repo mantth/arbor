@@ -1279,7 +1279,7 @@ export function ACPChatPanel({
       </div>
 
       {/* Bottom Composer */}
-      <div className="border-t border-slate-100 bg-white px-4 py-3 sm:px-6 dark:border-slate-800 dark:bg-slate-950">
+      <div className="border-t border-slate-100 bg-white px-4 py-3 sm:px-6 dark:border-slate-800/80 dark:bg-slate-900">
         <div className="mx-auto max-w-3xl">
           {error && (
             <div className="mb-2 rounded-xl bg-rose-50 px-3 py-1.5 text-xs text-rose-700 dark:bg-rose-950/40 dark:text-rose-300">
@@ -1288,7 +1288,7 @@ export function ACPChatPanel({
           )}
 
           {slashSuggestions.length > 0 && (
-            <div className="mb-2 overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm dark:border-slate-800 dark:bg-slate-900">
+            <div className="mb-2 overflow-hidden rounded-xl border border-slate-200/80 bg-white shadow-sm dark:border-slate-800 dark:bg-slate-900">
               {slashSuggestions.map((cmd) => (
                 <button
                   key={cmd.name}
@@ -1309,7 +1309,7 @@ export function ACPChatPanel({
             </div>
           )}
 
-          <div className="flex flex-col gap-2 rounded-2xl border border-slate-200/80 bg-slate-50/70 p-2.5 focus-within:border-indigo-400/70 focus-within:bg-white dark:border-slate-800 dark:bg-slate-900 dark:focus-within:border-indigo-500/60">
+          <div className="flex flex-col gap-2 rounded-2xl border border-slate-200/90 bg-slate-50/85 px-3.5 pb-2.5 pt-3 shadow-[0_2px_12px_-6px_rgba(0,0,0,0.08)] transition focus-within:border-indigo-400/80 focus-within:bg-white focus-within:ring-2 focus-within:ring-indigo-400/20 dark:border-slate-700/80 dark:bg-slate-800/70 dark:shadow-none dark:focus-within:border-indigo-400/70 dark:focus-within:bg-slate-800">
             <textarea
               rows={2}
               value={input}
@@ -1320,10 +1320,10 @@ export function ACPChatPanel({
                   ? `直接与 ${agent.name} 交互（支持工具调用、文件 Diff 与权限审批）…`
                   : `Chat directly with ${agent.name} (tools, diffs & permissions)…`
               }
-              className="max-h-40 min-h-[44px] w-full resize-none bg-transparent px-1.5 text-sm text-slate-800 outline-none placeholder:text-slate-400 dark:text-slate-100 dark:placeholder:text-slate-500"
+              className="composer-plain max-h-40 min-h-[44px] w-full resize-none rounded-lg px-0.5 text-[13.5px] leading-6 text-slate-800 placeholder:text-slate-400 [-ms-overflow-style:none] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden dark:text-slate-100 dark:placeholder:text-slate-500"
             />
 
-            <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center justify-between gap-2 pt-0.5">
               <div className="flex min-w-0 items-center gap-2">
                 {acpState?.available_modes && acpState.available_modes.length > 0 && (() => {
                   const currentMode = acpState.current_mode_id || acpState.available_modes[0].id;
@@ -1344,14 +1344,53 @@ export function ACPChatPanel({
                         return fallback || id;
                     }
                   };
+                  const formatModeTooltip = (id: string, fallbackName: string, fallbackDesc?: string) => {
+                    const label = formatModeLabel(id, fallbackName);
+                    if (isZh) {
+                      switch (id) {
+                        case 'default':
+                          return `${label}：执行文件编辑、命令或工具调用前逐项询问审批`;
+                        case 'acceptEdits':
+                          return `${label}：自动允许文件修改，命令及其他工具调用仍需审批`;
+                        case 'plan':
+                          return `${label}：只读分析与规划，不修改文件或执行写操作`;
+                        case 'dontAsk':
+                          return `${label}：不弹窗询问，直接拒绝未预先授权的工具调用`;
+                        case 'bypassPermissions':
+                          return `${label}：自动放行所有工具与命令调用（请谨慎使用）`;
+                        default:
+                          return fallbackDesc ? `${label}：${fallbackDesc}` : label;
+                      }
+                    }
+                    switch (id) {
+                      case 'default':
+                        return `${label}: Ask for approval before edits, commands, and tool calls`;
+                      case 'acceptEdits':
+                        return `${label}: Auto-approve file edits; commands and other tools still ask`;
+                      case 'plan':
+                        return `${label}: Read-only analysis and planning without modifying files`;
+                      case 'dontAsk':
+                        return `${label}: Deny unapproved tool calls without prompting`;
+                      case 'bypassPermissions':
+                        return `${label}: Auto-approve all tool calls and commands`;
+                      default:
+                        return fallbackDesc ? `${label}: ${fallbackDesc}` : label;
+                    }
+                  };
+                  const activeModeObj = acpState.available_modes.find((m) => m.id === currentMode);
+                  const activeModeTooltip = formatModeTooltip(
+                    currentMode,
+                    activeModeObj?.name || currentMode,
+                    activeModeObj?.description,
+                  );
                   const toneCls =
                     currentMode === 'bypassPermissions'
                       ? 'bg-amber-50 text-amber-700 hover:bg-amber-100 dark:bg-amber-950/50 dark:text-amber-300 dark:hover:bg-amber-900/50'
                       : currentMode === 'plan'
                         ? 'bg-sky-50 text-sky-700 hover:bg-sky-100 dark:bg-sky-950/50 dark:text-sky-300 dark:hover:bg-sky-900/50'
-                        : 'bg-white text-slate-600 hover:bg-slate-100 dark:bg-slate-800 dark:text-slate-300 dark:hover:bg-slate-700';
+                        : 'bg-white/90 text-slate-600 hover:bg-slate-100 dark:bg-slate-900/80 dark:text-slate-300 dark:hover:bg-slate-700';
                   return (
-                    <div className="inline-flex items-center gap-1">
+                    <div className="inline-flex items-center gap-1" title={activeModeTooltip}>
                       <ShieldCheck
                         className={`h-3.5 w-3.5 shrink-0 ${
                           currentMode === 'bypassPermissions'
@@ -1366,10 +1405,12 @@ export function ACPChatPanel({
                         options={acpState.available_modes.map((m) => ({
                           value: m.id,
                           label: formatModeLabel(m.id, m.name),
+                          title: formatModeTooltip(m.id, m.name, m.description),
                         }))}
                         onChange={(next) => void handleModeChange(next)}
                         ariaLabel={isZh ? '权限模式' : 'Permission mode'}
-                        title={isZh ? '权限模式' : 'Permission mode'}
+                        title={activeModeTooltip}
+                        placement="up"
                         className={`rounded-lg px-2 py-1 text-[11px] font-medium transition ${toneCls}`}
                       />
                     </div>

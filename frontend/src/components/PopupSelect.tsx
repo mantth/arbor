@@ -6,6 +6,7 @@ import type { CSSProperties } from 'react';
 export interface PopupSelectOption {
   value: string;
   label: string;
+  title?: string;
   disabled?: boolean;
   group?: string;
 }
@@ -163,7 +164,7 @@ export function PopupSelect({
                   aria-selected={isSelected}
                   data-selected={isSelected ? 'true' : undefined}
                   disabled={option.disabled}
-                  title={option.label}
+                  title={option.title || option.label}
                   onClick={() => {
                     if (option.disabled) return;
                     onChange(option.value);
