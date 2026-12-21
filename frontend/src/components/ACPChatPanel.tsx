@@ -1054,18 +1054,29 @@ export function ACPChatPanel({
     return Number.isFinite(ms) ? ms : 0;
   }, [dmSession?.reset_at]);
 
+  const nonAcpMessageIds = useMemo(() => {
+    const ids = new Set<string>();
+    for (const m of messages) {
+      if (m.metadata?.interaction_mode !== 'acp_direct') {
+        ids.add(m.id);
+      }
+    }
+    return ids;
+  }, [messages]);
+
   const sessionRuns = useMemo(() => {
     const filtered = runs.filter((r) => {
       if (r.agent_id !== agent.id) return false;
       if (r.channel_type && r.channel_type !== 'dm') return false;
       if (dmSession && r.dm_session_id && r.dm_session_id !== dmSession.id) return false;
       if (resetCutoffMs > 0 && new Date(r.created_at).getTime() < resetCutoffMs) return false;
+      if (r.message_id && nonAcpMessageIds.has(r.message_id)) return false;
       return true;
     });
     return [...filtered].sort(
       (a, b) => new Date(a.created_at).getTime() - new Date(b.created_at).getTime(),
     );
-  }, [runs, agent.id, dmSession, resetCutoffMs]);
+  }, [runs, agent.id, dmSession, resetCutoffMs, nonAcpMessageIds]);
 
   const activeRun = useMemo(
     () =>
@@ -1111,6 +1122,7 @@ export function ACPChatPanel({
 
     const humanMsgs = messages.filter((m) => {
       if (m.sender_type !== 'human') return false;
+      if (m.metadata?.interaction_mode !== 'acp_direct') return false;
       if (dmSession && m.dm_session_id && m.dm_session_id !== dmSession.id) return false;
       if (resetCutoffMs > 0 && new Date(m.created_at).getTime() < resetCutoffMs) return false;
       return true;

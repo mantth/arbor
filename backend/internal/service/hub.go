@@ -2405,6 +2405,28 @@ func (h *Hub) AckDelivery(ctx context.Context, actor domain.Actor, teamID, deliv
 	return d, nil
 }
 
+// ForceAckDelivery acknowledges a delivery without enforcing strictFIFO order,
+// used by internal dispatchers (e.g. interactive ACP direct turns) so they
+// never stay stuck in pending/delivered when an unrelated message is earlier.
+func (h *Hub) ForceAckDelivery(ctx context.Context, actor domain.Actor, teamID, deliveryID, note string) (*domain.Delivery, error) {
+	if actor.IsHuman() {
+		return nil, fmt.Errorf("%w: ack must be called by the recipient agent", ErrBadRequest)
+	}
+	if err := h.AssertTeamAccess(actor, teamID); err != nil {
+		return nil, err
+	}
+	d, err := h.store.AckDelivery(ctx, teamID, actor.ID, deliveryID, note, false, time.Now().UTC())
+	if err != nil {
+		return nil, err
+	}
+	h.broker.Publish(domain.Event{
+		Type:    "delivery.acked",
+		TeamID:  teamID,
+		Payload: d,
+	})
+	return d, nil
+}
+
 func (h *Hub) NackDelivery(ctx context.Context, actor domain.Actor, teamID, deliveryID, note string) (*domain.Delivery, error) {
 	if actor.IsHuman() {
 		return nil, fmt.Errorf("%w: nack must be called by the recipient agent", ErrBadRequest)

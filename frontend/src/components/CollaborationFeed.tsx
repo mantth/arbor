@@ -567,7 +567,14 @@ export function CollaborationFeed({
             (m.sender_type === 'system' && !m.group_id)),
       );
     }
-    if (dmAgent) return messages.filter((m) => inProject(m) && dmMessageIds.has(m.id));
+    if (dmAgent) {
+      return messages.filter(
+        (m) =>
+          inProject(m) &&
+          dmMessageIds.has(m.id) &&
+          m.metadata?.interaction_mode !== 'acp_direct',
+      );
+    }
     return messages.filter(
       (m) =>
         inProject(m) &&
@@ -742,6 +749,7 @@ export function CollaborationFeed({
         (m) =>
           inProject(m) &&
           matchesSession(m) &&
+          m.metadata?.interaction_mode !== 'acp_direct' &&
           (dmMessageIds.has(m.id) || isDirectHumanAgentMessage(m, dmAgent.id)),
       );
     }

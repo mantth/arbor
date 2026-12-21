@@ -795,9 +795,11 @@ func (s *Supervisor) executeItem(
 
 	// In direct interactive ACP chat mode, the user reads the live ACP event
 	// stream directly instead of waiting for MCP ack_message/send_message calls.
-	// Auto-ack the delivery so it never stalls the inbox queue.
+	// Auto-ack the delivery (bypassing strictFIFO) so it never stalls or stays pending.
 	if interactiveACP && item.Delivery.ID != "" {
-		_, _ = s.hub.AckDelivery(context.Background(), agentActor, agent.TeamID, item.Delivery.ID, "completed via interactive ACP chat")
+		if _, ackErr := s.hub.ForceAckDelivery(context.Background(), agentActor, agent.TeamID, item.Delivery.ID, "completed via interactive ACP chat"); ackErr != nil {
+			log.Printf("[dispatcher] auto-ack interactive ACP delivery %s failed: %v", item.Delivery.ID, ackErr)
+		}
 	}
 
 	logBroadcaster.Close()
