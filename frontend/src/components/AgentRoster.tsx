@@ -75,6 +75,8 @@ export function AgentRoster({ team, agents, roles, projects, onRefresh, onOpenDi
   const [editingRoleId, setEditingRoleId] = useState<string | null>(null);
   const [editAgentRoleVal, setEditAgentRoleVal] = useState('');
   const [editAgentRoleCustom, setEditAgentRoleCustom] = useState('');
+  const [editingDescId, setEditingDescId] = useState<string | null>(null);
+  const [editAgentDescVal, setEditAgentDescVal] = useState('');
   const [error, setError] = useState('');
   const [busyId, setBusyId] = useState<string | null>(null);
 
@@ -264,6 +266,25 @@ export function AgentRoster({ team, agents, roles, projects, onRefresh, onOpenDi
     try {
       await api.updateAgent(team.id, agent.id, { role: finalRole });
       setEditingRoleId(null);
+      onRefresh();
+    } catch (err) {
+      setError((err as Error).message);
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const startInlineDescEdit = (agent: Agent) => {
+    setEditingDescId(agent.id);
+    setEditAgentDescVal(agent.description || '');
+  };
+
+  const saveInlineAgentDesc = async (agent: Agent) => {
+    setBusyId(agent.id);
+    setError('');
+    try {
+      await api.updateAgent(team.id, agent.id, { description: editAgentDescVal.trim() });
+      setEditingDescId(null);
       onRefresh();
     } catch (err) {
       setError((err as Error).message);
@@ -1072,7 +1093,7 @@ export function AgentRoster({ team, agents, roles, projects, onRefresh, onOpenDi
             >
               <div>
                 <div className="flex items-start justify-between gap-3">
-                  <div className="flex items-center gap-3 min-w-0">
+                  <div className="flex min-w-0 flex-1 items-start gap-3">
                     <EntityAvatar
                       id={agent.id}
                       name={agent.name}
@@ -1081,7 +1102,7 @@ export function AgentRoster({ team, agents, roles, projects, onRefresh, onOpenDi
                       size="md"
                       className="mt-0.5"
                     />
-                    <div className="min-w-0">
+                    <div className="min-w-0 flex-1">
                       <div className="flex flex-wrap items-center gap-2">
                         <span className="font-mono text-sm font-semibold text-slate-900 dark:text-slate-100">
                           {agent.name}
@@ -1196,9 +1217,62 @@ export function AgentRoster({ team, agents, roles, projects, onRefresh, onOpenDi
                           {agent.online ? t('online') : t('offline')}
                         </span>
                       </div>
-                      <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
-                        {agent.description || t('noDescription')}
-                      </p>
+                      {editingDescId === agent.id ? (
+                        <div className="mt-1.5 flex items-start gap-1.5">
+                          <textarea
+                            rows={2}
+                            autoFocus
+                            value={editAgentDescVal}
+                            onChange={(e) => setEditAgentDescVal(e.target.value)}
+                            onKeyDown={(e) => {
+                              if (e.nativeEvent.isComposing) return;
+                              if (e.key === 'Escape') {
+                                e.preventDefault();
+                                setEditingDescId(null);
+                              } else if (e.key === 'Enter' && (!e.shiftKey || e.ctrlKey || e.metaKey)) {
+                                e.preventDefault();
+                                void saveInlineAgentDesc(agent);
+                              }
+                            }}
+                            placeholder={t('agentDescPlaceholder')}
+                            aria-label={t('agentDescLabel')}
+                            className="min-w-0 flex-1 resize-none rounded-lg border border-transparent bg-slate-100 px-2.5 py-1.5 text-xs leading-relaxed text-slate-800 outline-none dark:bg-slate-800 dark:text-slate-100"
+                          />
+                          <div className="flex shrink-0 flex-col gap-1">
+                            <button
+                              type="button"
+                              disabled={busyId === agent.id}
+                              onClick={() => void saveInlineAgentDesc(agent)}
+                              title={isZh ? '保存职责说明' : 'Save description'}
+                              aria-label={isZh ? '保存职责说明' : 'Save description'}
+                              className="rounded-md bg-indigo-600 p-1.5 text-white transition hover:bg-indigo-700 disabled:opacity-50"
+                            >
+                              <Check className="h-3 w-3" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setEditingDescId(null)}
+                              title={isZh ? '取消' : 'Cancel'}
+                              aria-label={isZh ? '取消' : 'Cancel'}
+                              className="rounded-md p-1.5 text-slate-400 transition hover:bg-slate-100 hover:text-slate-600 dark:hover:bg-slate-800 dark:hover:text-slate-200"
+                            >
+                              <X className="h-3 w-3" />
+                            </button>
+                          </div>
+                        </div>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => startInlineDescEdit(agent)}
+                          title={isZh ? '点击修改职责说明' : 'Click to edit responsibility description'}
+                          className="group/desc mt-1 inline-flex max-w-full items-start gap-1.5 rounded-md text-left text-xs text-slate-500 transition hover:text-slate-800 dark:text-slate-400 dark:hover:text-slate-200"
+                        >
+                          <span className="whitespace-pre-wrap break-words">
+                            {agent.description || t('noDescription')}
+                          </span>
+                          <Pencil className="mt-0.5 h-3 w-3 shrink-0 opacity-45 transition group-hover/desc:opacity-100" />
+                        </button>
+                      )}
                     </div>
                   </div>
                   <div className="flex shrink-0 items-center gap-1.5">
