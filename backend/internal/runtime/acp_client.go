@@ -158,10 +158,10 @@ func (g *genericACPProfile) Capabilities() domain.ACPClientProfileInfo {
 	return domain.ACPClientProfileInfo{
 		ID:                      g.ID(),
 		Label:                   g.Label(),
-		SupportsInteractiveChat: false,
-		SupportsPermissions:     false,
-		SupportsDiff:            false,
-		SupportsModes:           false,
+		SupportsInteractiveChat: true,
+		SupportsPermissions:     true,
+		SupportsDiff:            true,
+		SupportsModes:           true,
 	}
 }
 func (g *genericACPProfile) DefaultModes() []domain.ACPSessionMode { return nil }

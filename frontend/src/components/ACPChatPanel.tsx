@@ -64,10 +64,10 @@ export function isACPChatAgent(
   acpState?: ACPSessionState | null,
 ): boolean {
   if (!agent || agent.runtime_type !== 'acp') return false;
-  if (acpState?.profile) {
+  if (acpState?.profile && acpState.profile.id !== 'none') {
     return Boolean(acpState.profile.supports_interactive_chat);
   }
-  return isClaudeCodeACPAgent(agent);
+  return true;
 }
 
 interface Props {

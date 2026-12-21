@@ -26,8 +26,8 @@ func TestResolveACPClientProfile(t *testing.T) {
 	}
 
 	p4 := ResolveACPClientProfile("gemini", []string{"--acp"}, &acp.Implementation{Name: "gemini-cli"})
-	if p4.ID() != "generic" || p4.Capabilities().SupportsInteractiveChat {
-		t.Fatalf("expected generic fallback for non-claude client, got %+v", p4.Capabilities())
+	if p4.ID() != "generic" || !p4.Capabilities().SupportsInteractiveChat || len(p4.DefaultModes()) != 0 {
+		t.Fatalf("expected generic fallback with interactive chat support for non-claude client, got %+v", p4.Capabilities())
 	}
 }
 
