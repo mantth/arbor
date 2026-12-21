@@ -82,6 +82,7 @@ export interface DMSession {
   worktree_enabled?: boolean;
   acp_mode?: string;
   runtime_session_id?: string;
+  reset_at?: string | null;
   created_at: string;
   updated_at: string;
 }

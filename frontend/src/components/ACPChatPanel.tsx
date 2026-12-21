@@ -895,17 +895,24 @@ export function ACPChatPanel({
   const fetchedRunsRef = useRef<Set<string>>(new Set());
   const scrollRef = useRef<HTMLDivElement>(null);
 
+  const resetCutoffMs = useMemo(() => {
+    if (!dmSession?.reset_at) return 0;
+    const ms = new Date(dmSession.reset_at).getTime();
+    return Number.isFinite(ms) ? ms : 0;
+  }, [dmSession?.reset_at]);
+
   const sessionRuns = useMemo(() => {
     const filtered = runs.filter((r) => {
       if (r.agent_id !== agent.id) return false;
       if (r.channel_type && r.channel_type !== 'dm') return false;
       if (dmSession && r.dm_session_id && r.dm_session_id !== dmSession.id) return false;
+      if (resetCutoffMs > 0 && new Date(r.created_at).getTime() < resetCutoffMs) return false;
       return true;
     });
     return [...filtered].sort(
       (a, b) => new Date(a.created_at).getTime() - new Date(b.created_at).getTime(),
     );
-  }, [runs, agent.id, dmSession]);
+  }, [runs, agent.id, dmSession, resetCutoffMs]);
 
   const activeRun = useMemo(
     () =>
@@ -949,9 +956,12 @@ export function ACPChatPanel({
       }
     }
 
-    const humanMsgs = messages.filter(
-      (m) => m.sender_type === 'human' && (!dmSession || !m.dm_session_id || m.dm_session_id === dmSession.id),
-    );
+    const humanMsgs = messages.filter((m) => {
+      if (m.sender_type !== 'human') return false;
+      if (dmSession && m.dm_session_id && m.dm_session_id !== dmSession.id) return false;
+      if (resetCutoffMs > 0 && new Date(m.created_at).getTime() < resetCutoffMs) return false;
+      return true;
+    });
 
     const matchedRunIds = new Set<string>();
     const result: Array<{ id: string; userMessage?: Message; run?: AgentRun; createdAt: number }> = [];
@@ -979,7 +989,7 @@ export function ACPChatPanel({
 
     result.sort((a, b) => a.createdAt - b.createdAt);
     return result;
-  }, [messages, sessionRuns, dmSession]);
+  }, [messages, sessionRuns, dmSession, resetCutoffMs]);
 
   const activePendingPerms = useMemo(
     () =>
@@ -987,9 +997,10 @@ export function ACPChatPanel({
         (p) =>
           p.status === 'pending' &&
           p.agent_id === agent.id &&
-          (!dmSession || !p.dm_session_id || p.dm_session_id === dmSession.id),
+          (!dmSession || !p.dm_session_id || p.dm_session_id === dmSession.id) &&
+          (resetCutoffMs === 0 || new Date(p.created_at).getTime() >= resetCutoffMs),
       ),
-    [pendingPermissions, agent.id, dmSession],
+    [pendingPermissions, agent.id, dmSession, resetCutoffMs],
   );
 
   // Auto-scroll to bottom when new events or permissions arrive.

@@ -1005,7 +1005,7 @@ func (h *Hub) ResetDMSession(ctx context.Context, actor domain.Actor, teamID, se
 	if _, err := h.store.GetDMSession(ctx, teamID, sessionID); err != nil {
 		return nil, err
 	}
-	if err := h.store.UpdateDMSessionRuntimeSessionID(ctx, teamID, sessionID, ""); err != nil {
+	if err := h.store.ResetDMSessionRuntime(ctx, teamID, sessionID, time.Now().UTC()); err != nil {
 		return nil, err
 	}
 	updated, err := h.store.GetDMSession(ctx, teamID, sessionID)

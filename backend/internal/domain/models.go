@@ -279,10 +279,11 @@ type DMSession struct {
 	Title            string    `json:"title"`
 	WorkingDir       string    `json:"working_dir,omitempty"`
 	WorktreeEnabled  *bool     `json:"worktree_enabled,omitempty"`
-	ACPMode          string    `json:"acp_mode,omitempty"`
-	RuntimeSessionID string    `json:"runtime_session_id,omitempty"`
-	CreatedAt        time.Time `json:"created_at"`
-	UpdatedAt        time.Time `json:"updated_at"`
+	ACPMode          string     `json:"acp_mode,omitempty"`
+	RuntimeSessionID string     `json:"runtime_session_id,omitempty"`
+	ResetAt          *time.Time `json:"reset_at,omitempty"`
+	CreatedAt        time.Time  `json:"created_at"`
+	UpdatedAt        time.Time  `json:"updated_at"`
 }
 
 // GroupSession is an Arbor-side conversation thread inside a chat group.

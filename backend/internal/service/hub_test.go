@@ -2386,6 +2386,21 @@ func TestMultipleDMSessionsLifecycleAndIsolation(t *testing.T) {
 		t.Fatalf("expected 2 messages in session 2, got %d", len(s2Msgs))
 	}
 
+	// Reset session 2 -> clears runtime_session_id and records reset_at watermark.
+	if err := hub.Store().UpdateDMSessionRuntimeSessionID(ctx, team.ID, sess2.ID, "rt_sess_2"); err != nil {
+		t.Fatalf("set runtime session id: %v", err)
+	}
+	resetSess, err := hub.ResetDMSession(ctx, humanActor(), team.ID, sess2.ID)
+	if err != nil {
+		t.Fatalf("reset sess2: %v", err)
+	}
+	if resetSess.RuntimeSessionID != "" {
+		t.Fatalf("expected runtime_session_id to be cleared after reset, got %q", resetSess.RuntimeSessionID)
+	}
+	if resetSess.ResetAt == nil || resetSess.ResetAt.Before(msg2.CreatedAt) {
+		t.Fatalf("expected reset_at >= msg2.CreatedAt (%v), got %v", msg2.CreatedAt, resetSess.ResetAt)
+	}
+
 	// Delete session 2 from Arbor; session 1 and agent's shared SessionID remain intact.
 	if _, err := hub.DeleteDMSession(ctx, humanActor(), team.ID, sess2.ID); err != nil {
 		t.Fatalf("delete sess2: %v", err)

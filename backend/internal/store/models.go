@@ -129,6 +129,7 @@ type DMSessionModel struct {
 	WorktreeEnabled  *bool      `gorm:"type:boolean"`
 	ACPMode          string     `gorm:"type:text;not null;default:''"`
 	RuntimeSessionID string     `gorm:"type:text;not null;default:''"`
+	ResetAt          *time.Time
 	CreatedAt        time.Time  `gorm:"not null"`
 	UpdatedAt        time.Time  `gorm:"not null"`
 	Team             TeamModel  `gorm:"foreignKey:TeamID;references:ID;constraint:OnDelete:CASCADE"`
@@ -450,6 +451,11 @@ func (m FileModel) toDomain() domain.ArtifactFile {
 }
 
 func (m DMSessionModel) toDomain() domain.DMSession {
+	var resetAt *time.Time
+	if m.ResetAt != nil {
+		t := m.ResetAt.UTC()
+		resetAt = &t
+	}
 	return domain.DMSession{
 		ID:               m.ID,
 		TeamID:           m.TeamID,
@@ -459,6 +465,7 @@ func (m DMSessionModel) toDomain() domain.DMSession {
 		WorktreeEnabled:  m.WorktreeEnabled,
 		ACPMode:          m.ACPMode,
 		RuntimeSessionID: m.RuntimeSessionID,
+		ResetAt:          resetAt,
 		CreatedAt:        m.CreatedAt.UTC(),
 		UpdatedAt:        m.UpdatedAt.UTC(),
 	}

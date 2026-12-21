@@ -1904,6 +1904,17 @@ func (s *Store) UpdateDMSessionRuntimeSessionID(ctx context.Context, teamID, ses
 		}).Error
 }
 
+func (s *Store) ResetDMSessionRuntime(ctx context.Context, teamID, sessionID string, resetAt time.Time) error {
+	ts := resetAt.UTC()
+	return s.db.WithContext(ctx).Model(&DMSessionModel{}).
+		Where("team_id = ? AND id = ?", teamID, sessionID).
+		Updates(map[string]any{
+			"runtime_session_id": "",
+			"reset_at":           &ts,
+			"updated_at":         ts,
+		}).Error
+}
+
 func (s *Store) TouchDMSession(ctx context.Context, teamID, sessionID string) error {
 	return s.db.WithContext(ctx).Model(&DMSessionModel{}).
 		Where("team_id = ? AND id = ?", teamID, sessionID).
