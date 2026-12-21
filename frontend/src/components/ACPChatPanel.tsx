@@ -1276,7 +1276,7 @@ export function ACPChatPanel({
   };
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col bg-white dark:bg-slate-950">
+    <div className="flex min-h-0 flex-1 flex-col bg-white dark:bg-slate-900">
       {/* Scrollable interactive ACP timeline */}
       <div ref={scrollRef} className="min-h-0 flex-1 space-y-5 overflow-y-auto px-4 py-4 sm:px-6">
         {turns.length === 0 ? (
@@ -1446,7 +1446,7 @@ export function ACPChatPanel({
       </div>
 
       {/* Bottom Composer */}
-      <div className="border-t border-slate-100 bg-white px-4 py-3 sm:px-6 dark:border-slate-800/80 dark:bg-slate-900">
+      <div className="px-4 pb-3 pt-1 sm:px-6">
         <div className="mx-auto max-w-3xl">
           {error && (
             <div className="mb-2 rounded-xl bg-rose-50 px-3 py-1.5 text-xs text-rose-700 dark:bg-rose-950/40 dark:text-rose-300">

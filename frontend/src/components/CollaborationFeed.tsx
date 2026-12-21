@@ -1571,8 +1571,8 @@ export function CollaborationFeed({
                   title={
                     dmMode === 'acp'
                       ? isZh
-                        ? 'ACP 交互模式'
-                        : 'ACP Chat'
+                        ? '交互模式'
+                        : 'Interactive'
                       : dmMode === 'terminal'
                         ? t('dmModeTerminal')
                         : t('dmModeChat')
@@ -1590,8 +1590,8 @@ export function CollaborationFeed({
                     ? t('dmModeTerminal')
                     : dmMode === 'acp'
                       ? isZh
-                        ? 'ACP 交互'
-                        : 'ACP Chat'
+                        ? '交互'
+                        : 'Interactive'
                       : t('dmModeChat')}
                 </button>
                 <div className="hidden sm:block">
@@ -1603,7 +1603,7 @@ export function CollaborationFeed({
                         ? [
                             {
                               value: 'acp',
-                              label: isZh ? 'ACP 交互' : 'ACP Chat',
+                              label: isZh ? '交互' : 'Interactive',
                             },
                           ]
                         : []),
