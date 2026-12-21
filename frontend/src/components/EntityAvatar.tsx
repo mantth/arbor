@@ -16,6 +16,7 @@ interface EntityAvatarProps {
   human?: boolean;
   role?: string | null;
   online?: boolean;
+  badge?: 'action' | 'unread';
   size?: 'xs' | 'sm' | 'md';
   className?: string;
 }
@@ -26,6 +27,7 @@ export function EntityAvatar({
   human = false,
   role,
   online,
+  badge,
   size = 'sm',
   className = '',
 }: EntityAvatarProps) {
@@ -34,6 +36,7 @@ export function EntityAvatar({
   const dimensions = size === 'md' ? 'h-10 w-10' : size === 'xs' ? 'h-6 w-6' : 'h-8 w-8';
   const iconSize = size === 'md' ? 'h-5 w-5' : size === 'xs' ? 'h-3 w-3' : 'h-4 w-4';
   const dotSize = size === 'xs' ? 'h-2 w-2' : 'h-2.5 w-2.5';
+  const showDot = badge !== undefined || online !== undefined;
 
   return (
     <div
@@ -46,12 +49,23 @@ export function EntityAvatar({
       ) : (
         <RoleIcon role={role} className={iconSize} strokeWidth={2} />
       )}
-      {online !== undefined && (
-        <span
-          className={`absolute -right-0.5 -top-0.5 rounded-full ring-2 ring-white dark:ring-slate-900 ${dotSize} ${
-            online ? 'bg-emerald-400' : 'bg-slate-400'
-          }`}
-        />
+      {showDot && (
+        <span className={`absolute -right-0.5 -top-0.5 flex ${dotSize}`}>
+          {badge === 'action' && (
+            <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-amber-400 opacity-75" />
+          )}
+          <span
+            className={`relative inline-flex h-full w-full rounded-full ring-2 ring-white dark:ring-slate-900 ${
+              badge === 'action'
+                ? 'bg-amber-500'
+                : badge === 'unread'
+                  ? 'bg-rose-500'
+                  : online
+                    ? 'bg-emerald-400'
+                    : 'bg-slate-400'
+            }`}
+          />
+        </span>
       )}
     </div>
   );

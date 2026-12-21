@@ -1,6 +1,7 @@
 import {
   useCallback,
   useEffect,
+  useMemo,
   useRef,
   useState,
   type PointerEvent as ReactPointerEvent,
@@ -205,6 +206,8 @@ export default function App() {
   const [liveLogs, setLiveLogs] = useState<Record<string, RunLogChunk[]>>({});
   const [acpPermissions, setAcpPermissions] = useState<ACPPermissionRequest[]>([]);
   const [liveAcpStates, setLiveAcpStates] = useState<Record<string, ACPSessionState>>({});
+  const [unreadDmAgents, setUnreadDmAgents] = useState<Record<string, boolean>>({});
+  const [unreadDmSessions, setUnreadDmSessions] = useState<Record<string, boolean>>({});
   const [health, setHealth] = useState<HealthInfo | null>(null);
 
   const [wsConnected, setWsConnected] = useState(false);
@@ -277,19 +280,106 @@ export default function App() {
   const fullHeightTab = activeTab === 'feed';
   const activeProfile = getActiveServerProfile();
   const activeChannelRef = useRef<{
+    activeTab: string;
+    dmAgentId: string | null;
     groupId: string | null;
     groupSessionId: string | null;
     dmSessionId: string | null;
   }>({
+    activeTab: 'feed',
+    dmAgentId: null,
     groupId: null,
     groupSessionId: null,
     dmSessionId: null,
   });
   activeChannelRef.current = {
+    activeTab,
+    dmAgentId,
     groupId: activeGroupId,
     groupSessionId: activeGroupSessionId,
     dmSessionId: activeDmSessionId,
   };
+
+  const { dmActionRequiredAgentIds, dmActionRequiredSessionIds } = useMemo(() => {
+    const agentIds = new Set<string>();
+    const sessionIds = new Set<string>();
+    for (const perm of acpPermissions) {
+      if (perm.status !== 'pending' || !perm.agent_id) continue;
+      agentIds.add(perm.agent_id);
+      if (perm.dm_session_id) sessionIds.add(perm.dm_session_id);
+    }
+    for (const ap of approvals) {
+      if (ap.status !== 'pending') continue;
+      const msg = ap.message;
+      const isDmApproval = Boolean(
+        msg &&
+          !msg.group_id &&
+          (msg.target_type === 'human' ||
+            (msg.sender_type === 'human' && msg.target_type === 'agent')),
+      );
+      if (!isDmApproval || !msg) continue;
+      const agId = msg.sender_type === 'agent' ? msg.sender_id : ap.target_agent_id;
+      if (agId) agentIds.add(agId);
+      if (msg.dm_session_id) sessionIds.add(msg.dm_session_id);
+    }
+    return { dmActionRequiredAgentIds: agentIds, dmActionRequiredSessionIds: sessionIds };
+  }, [acpPermissions, approvals]);
+
+  const getDmAvatarBadge = (agentId: string): 'action' | 'unread' | undefined => {
+    if (dmActionRequiredAgentIds.has(agentId)) return 'action';
+    if (unreadDmAgents[agentId]) return 'unread';
+    return undefined;
+  };
+
+  const getDmSessionBadge = (sessionId: string): 'action' | 'unread' | undefined => {
+    if (dmActionRequiredSessionIds.has(sessionId)) return 'action';
+    if (unreadDmSessions[sessionId]) return 'unread';
+    return undefined;
+  };
+
+  const formatDmStatusLabel = (agent: Agent) => {
+    const badge = getDmAvatarBadge(agent.id);
+    if (badge === 'action') return lang === 'zh' ? '待处理操作' : 'action required';
+    if (badge === 'unread') return lang === 'zh' ? '有未读消息' : 'unread';
+    return agent.online
+      ? lang === 'zh'
+        ? '在线'
+        : 'online'
+      : lang === 'zh'
+        ? '离线'
+        : 'offline';
+  };
+
+  useEffect(() => {
+    setUnreadDmAgents({});
+    setUnreadDmSessions({});
+  }, [selectedTeamId]);
+
+  useEffect(() => {
+    if (activeTab !== 'feed' || !dmAgentId) return;
+    if (activeDmSessionId) {
+      setUnreadDmSessions((prev) => {
+        if (!prev[activeDmSessionId]) return prev;
+        const next = { ...prev };
+        delete next[activeDmSessionId];
+        return next;
+      });
+    }
+    const agentSessIds = dmSessions
+      .filter((s) => s.agent_id === dmAgentId)
+      .map((s) => s.id);
+    const otherUnreadSess = agentSessIds.some(
+      (id) => id !== activeDmSessionId && unreadDmSessions[id],
+    );
+    if (!otherUnreadSess) {
+      setUnreadDmAgents((prev) => {
+        if (!prev[dmAgentId]) return prev;
+        const next = { ...prev };
+        delete next[dmAgentId];
+        return next;
+      });
+    }
+  }, [activeTab, dmAgentId, activeDmSessionId, dmSessions, unreadDmSessions]);
 
   useEffect(() => {
     if (isMobile) return;
@@ -996,6 +1086,38 @@ export default function App() {
           }
           return;
         }
+        if (ev.type === 'message.created' && ev.payload) {
+          const msg = ev.payload as Message;
+          if (!msg.group_id && msg.sender_type === 'agent' && msg.target_type === 'human' && msg.sender_id) {
+            const cur = activeChannelRef.current;
+            const viewingSameDm =
+              cur.activeTab === 'feed' &&
+              cur.dmAgentId === msg.sender_id &&
+              (!msg.dm_session_id || cur.dmSessionId === msg.dm_session_id);
+            if (!viewingSameDm) {
+              setUnreadDmAgents((prev) => ({ ...prev, [msg.sender_id]: true }));
+              if (msg.dm_session_id) {
+                setUnreadDmSessions((prev) => ({ ...prev, [msg.dm_session_id!]: true }));
+              }
+            }
+          }
+        }
+        if (ev.type === 'agent.run.finished' && ev.payload) {
+          const run = ev.payload as AgentRun;
+          if (run.channel_type === 'dm' && run.agent_id) {
+            const cur = activeChannelRef.current;
+            const viewingSameDm =
+              cur.activeTab === 'feed' &&
+              cur.dmAgentId === run.agent_id &&
+              (!run.dm_session_id || cur.dmSessionId === run.dm_session_id);
+            if (!viewingSameDm) {
+              setUnreadDmAgents((prev) => ({ ...prev, [run.agent_id]: true }));
+              if (run.dm_session_id) {
+                setUnreadDmSessions((prev) => ({ ...prev, [run.dm_session_id!]: true }));
+              }
+            }
+          }
+        }
         loadTeamData(selectedTeamId);
         void loadChannelMessagesRef.current(
           selectedTeamId,
@@ -1461,6 +1583,7 @@ export default function App() {
                                       name={agent.name}
                                       role={agent.role}
                                       online={agent.online}
+                                      badge={getDmAvatarBadge(agent.id)}
                                       size="xs"
                                     />
                                     <span className="min-w-0 flex-1 truncate">{agent.name}</span>
@@ -1476,6 +1599,7 @@ export default function App() {
                                           t('dmSessionDefaultName', { n: idx + 1 });
                                         const sessActive =
                                           dmActive && activeDmSessionId === sess.id;
+                                        const sessBadge = getDmSessionBadge(sess.id);
                                         return (
                                           <button
                                             key={sess.id}
@@ -1489,6 +1613,15 @@ export default function App() {
                                           >
                                             <MessageSquare className="h-3 w-3 shrink-0 opacity-70" />
                                             <span className="min-w-0 flex-1 truncate">{label}</span>
+                                            {sessBadge && (
+                                              <span
+                                                className={`h-2 w-2 shrink-0 rounded-full ${
+                                                  sessBadge === 'action'
+                                                    ? 'bg-amber-500'
+                                                    : 'bg-rose-500'
+                                                }`}
+                                              />
+                                            )}
                                             {sessActive && <Check className="h-3 w-3 shrink-0" />}
                                           </button>
                                         );
@@ -2129,10 +2262,8 @@ export default function App() {
                                                   }}
                                                   title={
                                                     lang === 'zh'
-                                                      ? `与 ${agent.name} 私聊（${agent.online ? '在线' : '离线'}）`
-                                                      : `Chat privately with ${agent.name} (${
-                                                          agent.online ? 'online' : 'offline'
-                                                        })`
+                                                      ? `与 ${agent.name} 私聊（${formatDmStatusLabel(agent)}）`
+                                                      : `Chat privately with ${agent.name} (${formatDmStatusLabel(agent)})`
                                                   }
                                                   className={`${
                                                     hasMultipleSessions
@@ -2146,6 +2277,7 @@ export default function App() {
                                                       name={agent.name}
                                                       role={agent.role}
                                                       online={agent.online}
+                                                      badge={getDmAvatarBadge(agent.id)}
                                                       size="xs"
                                                     />
                                                     <span className="truncate">{agent.name}</span>
@@ -2213,6 +2345,7 @@ export default function App() {
                                                       const sessActive =
                                                         isAgentDmActive &&
                                                         activeDmSessionId === sess.id;
+                                                      const sessBadge = getDmSessionBadge(sess.id);
                                                       return (
                                                         <div
                                                           key={sess.id}
@@ -2231,6 +2364,15 @@ export default function App() {
                                                               <span className="truncate">
                                                                 {label}
                                                               </span>
+                                                              {sessBadge && (
+                                                                <span
+                                                                  className={`h-1.5 w-1.5 shrink-0 rounded-full ${
+                                                                    sessBadge === 'action'
+                                                                      ? 'bg-amber-500'
+                                                                      : 'bg-rose-500'
+                                                                  }`}
+                                                                />
+                                                              )}
                                                             </span>
                                                           </button>
                                                           <button
